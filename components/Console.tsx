@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, duration, money } from "./api";
+import { AttachStrip, useImageAttach } from "./ImageAttach";
 import type { TaskDetail, TaskEvent, TaskSummary } from "@/lib/types";
 
 interface Props {
@@ -50,6 +51,7 @@ function TaskPane({ id, onStarted }: { id: string; onStarted: (t: TaskSummary) =
   const task = useTaskStream(id);
   const [reply, setReply] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const attach = useImageAttach();
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -62,11 +64,15 @@ function TaskPane({ id, onStarted }: { id: string; onStarted: (t: TaskSummary) =
 
   const stop = () => api(`/api/tasks/${id}`, { method: "DELETE" }).catch((e) => setErr(e.message));
   const send = async () => {
-    if (!reply.trim()) return;
+    if (!reply.trim() && !attach.images.length) return;
     setErr(null);
     try {
-      const t = await api<TaskSummary>(`/api/tasks/${id}`, { method: "POST", body: JSON.stringify({ prompt: reply }) });
+      const t = await api<TaskSummary>(`/api/tasks/${id}`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: reply, images: attach.urls }),
+      });
       setReply("");
+      attach.clear();
       onStarted(t);
     } catch (e) {
       setErr((e as Error).message);
@@ -105,24 +111,48 @@ function TaskPane({ id, onStarted }: { id: string; onStarted: (t: TaskSummary) =
           <div key={i} className={`ev ev-${ev.kind}`}>
             <span className="ico">{ICON[ev.kind]}</span>
             {ev.agent && <span className="who">@{ev.agent}</span>}
-            <span className="txt">{ev.text}</span>
+            <span className="txt">
+              {ev.text}
+              {ev.images && ev.images.length > 0 && (
+                <span className="ev-images">
+                  {ev.images.map((name) => {
+                    const src = `/api/tasks/${id}/images/${encodeURIComponent(name)}`;
+                    return (
+                      <a key={name} href={src} target="_blank" rel="noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={src} alt="Attached image" loading="lazy" />
+                      </a>
+                    );
+                  })}
+                </span>
+              )}
+            </span>
           </div>
         ))}
         {task.status === "running" && <div className="ev ev-system blink">✱ working…</div>}
       </div>
       {task.status !== "running" && task.sessionId && (
-        <div className="reply">
-          <input
-            value={reply}
-            onChange={(e) => setReply(e.target.value)}
-            placeholder="Follow up in this session…"
-            onKeyDown={(e) => e.key === "Enter" && send()}
-          />
-          <button className="primary small" onClick={send} disabled={!reply.trim()}>
-            Send
-          </button>
+        <div className={`reply-wrap ${attach.dragging ? "over" : ""}`} {...attach.dropProps}>
+          <AttachStrip images={attach.images} onRemove={attach.remove} />
+          <div className="reply">
+            <button className="icon" onClick={attach.pick} title="Attach images" aria-label="Attach images">
+              ⊕
+            </button>
+            <input
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              onPaste={attach.onPaste}
+              placeholder={attach.dragging ? "Drop images to attach" : "Follow up in this session… paste or drop images"}
+              onKeyDown={(e) => e.key === "Enter" && send()}
+            />
+            <button className="primary small" onClick={send} disabled={!reply.trim() && !attach.images.length}>
+              Send
+            </button>
+          </div>
+          {attach.input}
         </div>
       )}
+      {attach.error && <p className="hint error">{attach.error}</p>}
       {err && <p className="hint error">{err}</p>}
     </div>
   );

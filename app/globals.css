@@ -187,6 +187,20 @@ textarea { resize: vertical; line-height: 1.5; }
 .seg button { border: 0; background: none; padding: 7px 14px; border-radius: 999px; font-weight: 600; font-size: 13.5px; color: var(--muted); }
 .seg button.on { background: rgba(167, 139, 250, 0.3); color: var(--text); }
 .composer textarea { font-size: 16px; min-height: 110px; }
+.dropzone { position: relative; display: flex; flex-direction: column; gap: 10px; border-radius: 16px; }
+.dropzone.over textarea { border-color: var(--accent); border-style: dashed; background: rgba(139, 92, 246, 0.12); }
+.drop-hint {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  color: var(--accent); font-weight: 600; border-radius: 16px;
+}
+.attach-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.thumb { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-2); background: #050409; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb button {
+  position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0; line-height: 18px;
+  border-radius: 50%; border: 0; background: rgba(8, 7, 13, 0.8); color: var(--text); font-size: 14px;
+}
+.thumb button:hover { background: var(--bad); }
 .cmd-row { display: grid; grid-template-columns: 260px 1fr; gap: 10px; }
 .cmd-row .hint { grid-column: 1 / -1; }
 .composer-foot { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
@@ -323,7 +337,13 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
 .ev-result .ico, .ev-result .txt { color: #bbf7d0; }
 .ev-error .ico, .ev-error .txt { color: #fca5a5; }
 .blink { color: var(--work); animation: pulse 1.4s infinite; }
-.reply { display: flex; gap: 10px; padding: 10px 20px 14px; border-top: 1px solid rgba(173, 156, 255, 0.07); }
+.reply-wrap { border-top: 1px solid rgba(173, 156, 255, 0.07); }
+.reply-wrap .attach-strip { padding: 10px 20px 0; }
+.reply-wrap.over { background: rgba(139, 92, 246, 0.12); }
+.reply-wrap.over input { border-color: var(--accent); border-style: dashed; }
+.reply { display: flex; align-items: center; gap: 10px; padding: 10px 20px 14px; }
+.ev-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ev-images img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-2); display: block; }
 .reply input { border-radius: 999px; }
 .console .hint { padding: 0 20px 10px; }
 

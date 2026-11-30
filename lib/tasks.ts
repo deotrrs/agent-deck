@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { CLAUDE_BIN, DATA_DIR } from "./config";
+import { saveImages, taskUploadDir, type ImageUpload } from "./uploads";
 import type { PermissionMode, TaskDetail, TaskEvent, TaskSummary } from "./types";
 
 const MAX_EVENTS = 600;
@@ -217,9 +218,20 @@ function handleLine(t: Task, line: string) {
 
 /* ---------- running ---------- */
 
+/** Tell Claude where the attached images are. */
+function withImages(t: Task, prompt: string, names: string[]) {
+  if (!names.length) return prompt;
+  const dir = taskUploadDir(t.id);
+  const list = names.map((n) => `- ${path.join(dir, n)}`).join("\n");
+  return `${prompt}\n\nAttached images (open each with the Read tool before you start; pass these paths on if you delegate):\n${list}`;
+}
+
 function run(t: Task, prompt: string, resume?: string) {
   const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", t.permissionMode];
   if (resume) args.push("--resume", resume);
+  // Let Claude read this task's images, including ones from earlier turns.
+  const uploads = taskUploadDir(t.id);
+  if (fs.existsSync(uploads)) args.push("--add-dir", uploads);
 
   t.status = "running";
   t.failed = false;
@@ -292,6 +304,7 @@ export function startTask(opts: {
   repoPath: string;
   agent: string | null;
   prompt: string;
+  images?: ImageUpload[];
   permissionMode: PermissionMode;
 }): TaskSummary {
   load();
@@ -311,24 +324,26 @@ export function startTask(opts: {
     events: [],
     toolAgents: new Map(),
   };
+  const images = saveImages(id, opts.images ?? []);
   store.tasks.set(id, t);
-  push(t, { kind: "you", text: opts.prompt });
+  push(t, { kind: "you", text: opts.prompt, ...(images.length ? { images } : {}) });
   const prompt = opts.agent
     ? `Use the ${opts.agent} subagent for this task. Delegate the work to it and report back its result.\n\n${opts.prompt}`
     : opts.prompt;
-  run(t, prompt);
+  run(t, withImages(t, prompt, images));
   return summary(t);
 }
 
-export function replyTask(id: string, repoPath: string, prompt: string): TaskSummary {
+export function replyTask(id: string, repoPath: string, prompt: string, uploads: ImageUpload[] = []): TaskSummary {
   load();
   const t = store.tasks.get(id);
   if (!t) throw new Error("Task not found");
   if (t.status === "running") throw new Error("Task is still running");
   if (!t.sessionId) throw new Error("This task has no session to continue");
   t.repoPath = repoPath;
-  push(t, { kind: "you", text: prompt });
-  run(t, prompt, t.sessionId);
+  const images = saveImages(id, uploads);
+  push(t, { kind: "you", text: prompt, ...(images.length ? { images } : {}) });
+  run(t, withImages(t, prompt, images), t.sessionId);
   return summary(t);
 }
 

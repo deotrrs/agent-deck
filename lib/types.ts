@@ -70,6 +70,7 @@ export interface TaskEvent {
   kind: "text" | "tool" | "delegate" | "result" | "error" | "system" | "you";
   agent?: string;
   text: string;
+  images?: string[]; // file names of images attached to a "you" event
 }
 
 export interface TaskSummary {
@@ -94,3 +95,7 @@ export interface TaskSummary {
 export interface TaskDetail extends TaskSummary {
   events: TaskEvent[];
 }
+
+/** Limits for images attached to a task or follow-up. */
+export const IMAGE_LIMITS = { maxCount: 8, maxBytes: 5 * 1024 * 1024 };
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];

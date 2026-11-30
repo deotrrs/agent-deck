@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
+import { AttachStrip, useImageAttach } from "./ImageAttach";
 import { api, timeAgo } from "./api";
 import type { AgentDef, PermissionMode, RepoSummary, TaskSummary } from "@/lib/types";
 
@@ -112,6 +113,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
   const [cmd, setCmd] = useState("");
   const [args, setArgs] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
+  const attach = useImageAttach(!cmdMode);
 
   useEffect(() => {
     if (!draft) return;
@@ -126,16 +128,18 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
 
   const submit = async () => {
     const text = cmdMode ? (cmd ? `/${cmd}${args.trim() ? " " + args.trim() : ""}` : "") : prompt.trim();
-    if (!text) return;
+    const images = cmdMode ? [] : attach.urls;
+    if (!text && !images.length) return;
     setBusy(true);
     setErr(null);
     try {
       const t = await api<TaskSummary>("/api/tasks", {
         method: "POST",
-        body: JSON.stringify({ repo, prompt: text, agent: cmdMode ? null : agent, permissionMode: mode }),
+        body: JSON.stringify({ repo, prompt: text, images, agent: cmdMode ? null : agent, permissionMode: mode }),
       });
       onStarted(t);
       setPrompt("");
+      if (!cmdMode) attach.clear();
       setArgs("");
     } catch (e) {
       setErr((e as Error).message);
@@ -231,16 +235,22 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
         </div>
 
         {!cmdMode ? (
-          <textarea
-            ref={box}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe what you want built or changed in this repository…"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
-            }}
-            rows={4}
-          />
+          <div className={`dropzone ${attach.dragging ? "over" : ""}`} {...attach.dropProps}>
+            <textarea
+              ref={box}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onPaste={attach.onPaste}
+              placeholder="Describe what you want built or changed in this repository… Paste or drop images here."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+              }}
+              rows={4}
+            />
+            <AttachStrip images={attach.images} onRemove={attach.remove} />
+            {attach.dragging && <div className="drop-hint">Drop images to attach</div>}
+            {attach.input}
+          </div>
         ) : (
           <div className="cmd-row">
             <select value={cmd} onChange={(e) => setCmd(e.target.value)}>
@@ -276,6 +286,11 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
             </div>
           )}
           <div className="run-row">
+            {!cmdMode && (
+              <button className="ghost" onClick={attach.pick} title="Attach images">
+                ⊕ Images{attach.images.length ? ` (${attach.images.length})` : ""}
+              </button>
+            )}
             <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)} title={MODES.find((m) => m.id === mode)?.hint}>
               {MODES.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -283,12 +298,13 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
                 </option>
               ))}
             </select>
-            <button className="primary" onClick={submit} disabled={busy || (cmdMode ? !cmd : !prompt.trim())}>
+            <button className="primary" onClick={submit} disabled={busy || (cmdMode ? !cmd : !prompt.trim() && !attach.images.length)}>
               {busy ? "Starting…" : "▶ Run"}
             </button>
           </div>
         </div>
         {mode === "bypassPermissions" && <p className="hint warn">Bypass runs every command without asking. Use only on repos you trust.</p>}
+        {!cmdMode && attach.error && <p className="hint error">{attach.error}</p>}
         {err && <p className="hint error">{err}</p>}
         <p className="hint">⌘/Ctrl + Enter to run · {MODES.find((m) => m.id === mode)?.hint}</p>
       </section>
