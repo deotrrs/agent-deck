@@ -46,6 +46,11 @@ export function taskUploadDir(taskId: string) {
   return path.join(UPLOADS_DIR, taskId);
 }
 
+/** Remove a deleted task's images. They are Agent Deck's own copies under .data/uploads, not files in a repo. */
+export function removeImages(taskId: string) {
+  fs.rmSync(taskUploadDir(taskId), { recursive: true, force: true });
+}
+
 /** Write images for a task and return their file names. */
 export function saveImages(taskId: string, images: ImageUpload[]): string[] {
   if (!images.length) return [];

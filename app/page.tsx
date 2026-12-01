@@ -9,6 +9,7 @@ import InstructionsView from "@/components/InstructionsView";
 import ChangesView from "@/components/ChangesView";
 import AnalyticsView from "@/components/AnalyticsView";
 import Console from "@/components/Console";
+import ChatWindow from "@/components/ChatWindow";
 import type { RepoInfo, RepoSummary, RootInfo, TaskSummary } from "@/lib/types";
 
 type Tab = "overview" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
@@ -40,6 +41,8 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [openTasks, setOpenTasks] = useState<string[]>([]);
   const [activeTask, setActiveTask] = useState<string | null>(null);
+  // The chat window: who you're talking to and which session (null = a new chat).
+  const [chat, setChat] = useState<{ agent: string | null; taskId: string | null } | null>(null);
   const [editAgent, setEditAgent] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ text: string; agent: string | null; n: number } | null>(null);
 
@@ -73,8 +76,9 @@ export default function Home() {
     refreshSummary();
   }, [repo, refreshSummary]);
 
-  // Poll tasks; poll faster while something runs.
+  // Poll tasks; poll faster while something runs or a live session is open, so cards follow along.
   const running = tasks.some((t) => t.status === "running");
+  const busy = running || tasks.some((t) => t.status === "waiting");
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -82,12 +86,12 @@ export default function Home() {
         .then((d) => alive && setTasks(d.tasks))
         .catch(() => {});
     load();
-    const id = setInterval(load, running ? 1500 : 5000);
+    const id = setInterval(load, busy ? 1500 : 5000);
     return () => {
       alive = false;
       clearInterval(id);
     };
-  }, [running]);
+  }, [busy]);
 
   // Refresh repo summary (changes count etc.) while agents are working and when they finish.
   useEffect(() => {
@@ -104,19 +108,53 @@ export default function Home() {
   const missingRoots = roots.filter((r) => !r.exists);
   const working = repoTasks.filter((t) => t.status === "running").length;
 
-  const openTask = (id: string) => {
+  const upsertTask = (t: TaskSummary) => setTasks((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
+
+  const showInConsole = (id: string) => {
     setOpenTasks((o) => (o.includes(id) ? o : [...o, id]));
     setActiveTask(id);
+  };
+  // By default sessions open in the chat window and one-off tasks in the console.
+  const openTask = (id: string) => {
+    const t = tasks.find((x) => x.id === id);
+    if (t?.session) setChat({ agent: t.agent, taskId: id });
+    else showInConsole(id);
   };
   const closeTask = (id: string) => {
     setOpenTasks((o) => o.filter((x) => x !== id));
     setActiveTask((a) => (a === id ? null : a));
   };
 
-  const onStarted = (t: TaskSummary) => {
-    setTasks((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
-    openTask(t.id);
+  // Moving between the two views: either one can show any task or session.
+  const openInConsole = (id: string) => {
+    setChat(null);
+    showInConsole(id);
   };
+  const openInChat = (t: TaskSummary) => {
+    upsertTask(t);
+    closeTask(t.id);
+    setChat({ agent: t.agent, taskId: t.id });
+  };
+
+  // A task started or continued from the New task box or the console stays in the console.
+  const onStarted = (t: TaskSummary) => {
+    upsertTask(t);
+    showInConsole(t.id);
+  };
+
+  // Ask: open the agent's chat on its newest open session, or on a new chat.
+  const ask = (agent: string | null) => {
+    const live = repoTasks.find((t) => t.session && t.agent === agent && (t.status === "waiting" || t.status === "running"));
+    setChat({ agent, taskId: live?.id ?? null });
+  };
+
+  const onRemoved = (id: string) => {
+    setTasks((ts) => ts.filter((x) => x.id !== id));
+    closeTask(id);
+  };
+
+  // A chat belongs to the repo it was opened in.
+  useEffect(() => setChat(null), [repo]);
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
@@ -202,6 +240,11 @@ export default function Home() {
                 draft={draft}
                 onStarted={onStarted}
                 onOpenTask={openTask}
+                onAsk={ask}
+                onChatStarted={(t) => {
+                  upsertTask(t);
+                  setChat({ agent: t.agent, taskId: t.id });
+                }}
                 onAddAgent={() => {
                   setEditAgent("__new__");
                   setTab("agents");
@@ -247,6 +290,23 @@ export default function Home() {
           onSelect={setActiveTask}
           onClose={closeTask}
           onStarted={onStarted}
+          onRemoved={onRemoved}
+          onOpenInChat={openInChat}
+        />
+      )}
+
+      {chat && repo && summary && (
+        <ChatWindow
+          repo={repo}
+          agents={summary.agents}
+          tasks={repoTasks}
+          agent={chat.agent}
+          taskId={chat.taskId}
+          onSelect={(agent, taskId) => setChat({ agent, taskId })}
+          onStarted={upsertTask}
+          onRemoved={onRemoved}
+          onOpenInConsole={openInConsole}
+          onClose={() => setChat(null)}
         />
       )}
     </div>

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOTS, USER_CLAUDE_DIR, HttpError, repoId } from "./config";
 import { list, parseFrontmatter, str, stringifyFrontmatter } from "./frontmatter";
-import type { AgentDef, CommandDef, RepoInfo, Scope, SkillDef } from "./types";
+import { asModel, type AgentDef, type CommandDef, type RepoInfo, type Scope, type SkillDef } from "./types";
 
 async function readDirSafe(dir: string) {
   try {
@@ -83,6 +83,8 @@ export async function writeAgent(
   const name = input.name.trim().toLowerCase();
   if (!AGENT_NAME.test(name)) throw new HttpError(400, "Agent name must be lowercase letters, numbers and dashes");
   if (!input.description.trim()) throw new HttpError(400, "Description is required (Claude uses it to decide when to delegate)");
+  // "inherit" or a model value the CLI would take (an alias like "sonnet"); never something that reads as a flag.
+  if (input.model && input.model !== "inherit" && !asModel(input.model)) throw new HttpError(400, "Invalid model");
   const dir = path.join(repoPath, ".claude", "agents");
   await fs.mkdir(dir, { recursive: true });
   const content = stringifyFrontmatter(

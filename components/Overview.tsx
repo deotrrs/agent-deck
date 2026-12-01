@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
+import RunPicks from "./RunPicks";
+import { modelLabel, useModels } from "./useModels";
 import { api, timeAgo } from "./api";
-import type { AgentDef, PermissionMode, RepoSummary, TaskSummary } from "@/lib/types";
+import { PERMISSION_MODES, type AgentDef, type Effort, type ModelChoice, type PermissionMode, type RepoSummary, type TaskSummary } from "@/lib/types";
 
 interface Props {
   repo: string;
@@ -14,24 +16,24 @@ interface Props {
   draft: { text: string; agent: string | null; n: number } | null;
   onStarted: (t: TaskSummary) => void;
   onOpenTask: (id: string) => void;
+  onAsk: (agent: string | null) => void;
+  onChatStarted: (t: TaskSummary) => void; // a session started from the New task box with @agent
   onAddAgent: () => void;
   onChanged: () => void;
 }
 
-const MODES: { id: PermissionMode; label: string; hint: string }[] = [
-  { id: "acceptEdits", label: "Auto-accept edits", hint: "Edits files freely; commands outside the allowlist are refused" },
-  { id: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
-  { id: "default", label: "Ask (strict)", hint: "Headless runs can't ask, so anything needing approval is refused" },
-  { id: "bypassPermissions", label: "Bypass permissions", hint: "Runs everything without checks. Only for repos you trust" },
-];
+const MODES = PERMISSION_MODES;
 
 function statusFor(agent: string | null, tasks: TaskSummary[]) {
   const mine = tasks.filter((t) =>
     agent === null ? t.agent === null : t.agent === agent || t.activeAgents.includes(agent)
   );
   const running = mine.find((t) => t.status === "running" && (agent === null || t.activeAgents.includes(agent) || t.agent === agent));
-  return { running, latest: mine[0] };
+  const waiting = mine.find((t) => t.status === "waiting" && t.agent === agent);
+  return { running, waiting, latest: mine[0] };
 }
+
+const ACTIVITY_LABEL: Record<string, string> = { done: "Finished", waiting: "Your turn" };
 
 function AgentCard({
   name,
@@ -44,6 +46,7 @@ function AgentCard({
   selected,
   onSelect,
   onOpenTask,
+  onAsk,
 }: {
   name: string;
   subtitle: string;
@@ -55,11 +58,14 @@ function AgentCard({
   selected: boolean;
   onSelect: () => void;
   onOpenTask: (id: string) => void;
+  onAsk: () => void;
 }) {
-  const { running, latest } = statusFor(agent, tasks);
-  const task = running ?? latest;
+  const { running, waiting, latest } = statusFor(agent, tasks);
+  const task = running ?? waiting ?? latest;
   let pill = { cls: "idle", text: "Idle" };
-  if (running) pill = { cls: "working", text: "Working" };
+  if (running?.approvals?.length) pill = { cls: "waiting", text: "Needs you" };
+  else if (running) pill = { cls: "working", text: "Working" };
+  else if (waiting) pill = { cls: "waiting", text: "Your turn" };
   else if (latest?.status === "error") pill = { cls: "error", text: "Needs a look" };
   else if (latest && latest.status === "done" && latest.endedAt && Date.now() - latest.endedAt < 30 * 60_000)
     pill = { cls: "done", text: "Done" };
@@ -93,20 +99,38 @@ function AgentCard({
         disabled={!task}
         title={task ? "Open in console" : undefined}
       >
-        {running ? running.lastActivity : task ? `${task.status === "done" ? "Finished" : task.status} · ${timeAgo(task.endedAt ?? task.startedAt)}` : "Ready when you are."}
+        {running ? running.lastActivity : task ? `${ACTIVITY_LABEL[task.status] ?? task.status} · ${timeAgo(task.endedAt ?? task.startedAt)}` : "Ready when you are."}
       </button>
       <div className="agent-foot">
-        <span>{model}</span>
-        <span>{tools}</span>
+        <span>
+          {model} · {tools}
+        </span>
+        <button
+          className="ghost small ask"
+          onClick={(e) => {
+            e.stopPropagation();
+            onAsk();
+          }}
+          title={waiting || running?.session ? "Open the live session" : "Start a chat that stays open between messages"}
+        >
+          Ask
+        </button>
       </div>
     </div>
   );
 }
 
-export default function Overview({ repo, summary, tasks, working, draft, onStarted, onOpenTask, onAddAgent, onChanged }: Props) {
+// "@name" at the very start, then the message (which may be empty).
+const MENTION = /^@([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/;
+
+export default function Overview({ repo, summary, tasks, working, draft, onStarted, onOpenTask, onAsk, onChatStarted, onAddAgent, onChanged }: Props) {
+  // Sessions waiting for your next message or for an approval.
+  const yourTurn = tasks.filter((t) => t.status === "waiting" || t.approvals?.length).length;
   const [prompt, setPrompt] = useState("");
   const [agent, setAgent] = useState<string | null>(null);
   const [mode, setMode] = useState<PermissionMode>("acceptEdits");
+  const [model, setModel] = useState<ModelChoice | "">("");
+  const [effort, setEffort] = useState<Effort | "">("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [cmdMode, setCmdMode] = useState(false);
@@ -124,20 +148,49 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
   }, [draft]);
 
   const agents = summary.agents;
+  const models = useModels(repo);
   const toolsLabel = (a: AgentDef) => (a.tools.length ? `${a.tools.length} tools` : "all tools");
 
   const submit = async () => {
     const text = cmdMode ? (cmd ? `/${cmd}${args.trim() ? " " + args.trim() : ""}` : "") : prompt.trim();
     const images = cmdMode ? [] : attach.urls;
     if (!text && !images.length) return;
-    setBusy(true);
     setErr(null);
+
+    // "@agent message" starts a chat with that agent; "@claude message" one with the main session.
+    const mention = cmdMode ? null : MENTION.exec(text);
+    let chatWith: string | null | undefined; // undefined = not a chat
+    let chatText = text;
+    if (mention) {
+      const name = mention[1];
+      if (name.toLowerCase() === "claude") chatWith = null;
+      else if (agents.some((a) => a.name === name)) chatWith = name;
+      else {
+        const known = [...agents.map((a) => `@${a.name}`), "@claude"].join(", ");
+        setErr(`There's no agent called @${name} in this repo. Start with ${known}, or remove the @ to run it as a task.`);
+        return;
+      }
+      chatText = (mention[2] ?? "").trim();
+      if (!chatText && !images.length) {
+        // Just the name: open the chat and let them type there.
+        onAsk(chatWith);
+        setPrompt("");
+        return;
+      }
+    }
+
+    setBusy(true);
     try {
       const t = await api<TaskSummary>("/api/tasks", {
         method: "POST",
-        body: JSON.stringify({ repo, prompt: text, images, agent: cmdMode ? null : agent, permissionMode: mode }),
+        body: JSON.stringify(
+          chatWith !== undefined
+            ? { repo, prompt: chatText, images, agent: chatWith, permissionMode: mode, model, effort, session: true }
+            : { repo, prompt: text, images, agent: cmdMode ? null : agent, permissionMode: mode, model, effort },
+        ),
       });
-      onStarted(t);
+      if (chatWith !== undefined) onChatStarted(t);
+      else onStarted(t);
       setPrompt("");
       if (!cmdMode) attach.clear();
       setArgs("");
@@ -158,6 +211,17 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
   };
 
   const selectedCmd = summary.commands.find((c) => c.name === cmd);
+  // Who a leading "@name" will start a chat with, so the button can say so.
+  const typed = cmdMode ? null : MENTION.exec(prompt.trim());
+  const chatTarget = typed
+    ? typed[1].toLowerCase() === "claude"
+      ? "Claude"
+      : agents.some((a) => a.name === typed[1])
+        ? `@${typed[1]}`
+        : null
+    : null;
+  const agentModel = !cmdMode && agent ? agents.find((a) => a.name === agent)?.model : undefined;
+  const defaultModel = agentModel && agentModel !== "inherit" ? `@${agent}'s model (${modelLabel(models, agentModel)})` : "Default model";
 
   return (
     <div className="overview">
@@ -176,6 +240,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
         <div className="section-head">
           <h2>
             Your agents <span className={`badge ${working ? "hot" : ""}`}>{working ? `${working} working` : "all idle"}</span>
+            {yourTurn > 0 && <span className="badge turn">{yourTurn === 1 ? "1 needs you" : `${yourTurn} need you`}</span>}
           </h2>
           <button className="ghost" onClick={onAddAgent}>
             ＋ Add an agent
@@ -193,13 +258,14 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
             selected={agent === null}
             onSelect={() => setAgent(null)}
             onOpenTask={onOpenTask}
+            onAsk={() => onAsk(null)}
           />
           {agents.map((a) => (
             <AgentCard
               key={a.name}
               name={a.name}
               subtitle={a.description || "No description"}
-              model={a.model === "inherit" ? "Default model" : a.model[0].toUpperCase() + a.model.slice(1)}
+              model={modelLabel(models, a.model)}
               tools={toolsLabel(a)}
               color={a.color}
               tasks={tasks}
@@ -207,6 +273,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
               selected={agent === a.name}
               onSelect={() => setAgent(a.name)}
               onOpenTask={onOpenTask}
+              onAsk={() => onAsk(a.name)}
             />
           ))}
           {agents.length === 0 && (
@@ -241,7 +308,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onPaste={attach.onPaste}
-              placeholder="Describe what you want built or changed in this repository… Paste or drop images here."
+              placeholder={`Describe what you want built or changed in this repository… Paste or drop images here.\nStart with ${agents[0] ? `@${agents[0].name}` : "@claude"} to chat with an agent instead.`}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
               }}
@@ -291,22 +358,31 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
                 ⊕ Images{attach.images.length ? ` (${attach.images.length})` : ""}
               </button>
             )}
-            <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)} title={MODES.find((m) => m.id === mode)?.hint}>
-              {MODES.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            {/* A chat can ask you, so the modes are worded for a chat once the text starts with @agent. */}
+            <RunPicks
+              repo={repo}
+              model={model}
+              effort={effort}
+              onModel={setModel}
+              onEffort={setEffort}
+              defaultModel={defaultModel}
+              mode={mode}
+              onMode={setMode}
+              chatModes={!!chatTarget}
+            />
             <button className="primary" onClick={submit} disabled={busy || (cmdMode ? !cmd : !prompt.trim() && !attach.images.length)}>
-              {busy ? "Starting…" : "▶ Run"}
+              {busy ? "Starting…" : chatTarget ? `Chat with ${chatTarget}` : "▶ Run"}
             </button>
           </div>
         </div>
         {mode === "bypassPermissions" && <p className="hint warn">Bypass runs every command without asking. Use only on repos you trust.</p>}
         {!cmdMode && attach.error && <p className="hint error">{attach.error}</p>}
         {err && <p className="hint error">{err}</p>}
-        <p className="hint">⌘/Ctrl + Enter to run · {MODES.find((m) => m.id === mode)?.hint}</p>
+        <p className="hint">
+          {chatTarget
+            ? `Opens a chat with ${chatTarget} that stays open between messages. Anything the mode doesn't allow asks you first.`
+            : `⌘/Ctrl + Enter to run · start with @agent to chat instead · ${MODES.find((m) => m.id === mode)?.hint}`}
+        </p>
       </section>
     </div>
   );

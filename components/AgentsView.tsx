@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Avatar from "./Avatar";
+import Picker, { type PickerOption } from "./Picker";
 import { api } from "./api";
+import { modelLabel, useModels } from "./useModels";
 import type { AgentDef, TaskSummary } from "@/lib/types";
 
 const EMPTY = { name: "", description: "", model: "inherit", tools: "", color: "", prompt: "" };
@@ -65,6 +67,19 @@ export default function AgentsView({
 
   const runs = (name: string) => tasks.filter((t) => t.agent === name || t.activeAgents.includes(name)).length;
 
+  // Aliases from the CLI's list, with versions ("Opus 5"). Full IDs like "claude-fable-5[1m]" are left out:
+  // the CLI doesn't check an agent's model until it runs, and agent files are only known to work with aliases.
+  const models = useModels(repo);
+  const modelOptions: PickerOption<string>[] = [
+    { id: "inherit", label: "Default (inherit)", hint: "Uses the model of the session that runs it" },
+    ...models.filter((m) => !m.value.startsWith("claude-")).map((m) => ({ id: m.value, label: m.label, hint: m.detail })),
+  ];
+  // A value already in the agent file but not offered here (an ID, or an alias this account doesn't list) stays as is.
+  if (form.model && !modelOptions.some((o) => o.id === form.model)) {
+    const known = models.find((m) => m.resolved === form.model);
+    modelOptions.push({ id: form.model, label: known?.label ?? form.model, hint: "As written in the agent file" });
+  }
+
   return (
     <div className="split">
       <aside className="list card">
@@ -78,7 +93,7 @@ export default function AgentsView({
               <strong>{a.name}</strong>
               <small>
                 {a.scope === "user" ? "user · " : ""}
-                {a.model} · {runs(a.name)} runs
+                {modelLabel(models, a.model)} · {runs(a.name)} runs
               </small>
             </div>
           </button>
@@ -106,12 +121,14 @@ export default function AgentsView({
           <div className="row3">
             <label>
               Model
-              <select value={form.model} onChange={set("model")} disabled={readOnly}>
-                <option value="inherit">Default (inherit)</option>
-                <option value="opus">Opus</option>
-                <option value="sonnet">Sonnet</option>
-                <option value="haiku">Haiku</option>
-              </select>
+              <Picker
+                title="Model"
+                value={form.model}
+                options={modelOptions}
+                onChange={(model) => setForm((f) => ({ ...f, model }))}
+                disabled={readOnly}
+                down
+              />
             </label>
             <label>
               Color

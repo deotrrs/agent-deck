@@ -62,8 +62,97 @@ export interface ChangedFile {
   removed: number | null;
 }
 
-export type TaskStatus = "running" | "done" | "error" | "stopped" | "interrupted";
-export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions";
+/** "waiting": a live session between turns, so it's your turn. */
+export type TaskStatus = "running" | "waiting" | "done" | "error" | "stopped" | "interrupted";
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions";
+
+/**
+ * Permission modes, in the order Claude Code's VS Code chat lists them. Chats use the same words as VS Code
+ * (they can ask you with an approval card); one-off tasks can't ask, so what needs approval is refused.
+ */
+export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string; chatLabel: string; chatHint: string }[] = [
+  {
+    id: "default",
+    label: "Ask (strict)",
+    hint: "Headless runs can't ask, so anything needing approval is refused",
+    chatLabel: "Ask before edits",
+    chatHint: "Asks you before every edit and command",
+  },
+  {
+    id: "acceptEdits",
+    label: "Auto-accept edits",
+    hint: "Edits files freely; commands outside the allowlist are refused",
+    chatLabel: "Edit automatically",
+    chatHint: "Edits files without asking; asks before commands outside the allowlist",
+  },
+  { id: "plan", label: "Plan only", hint: "Reads and plans, changes nothing", chatLabel: "Plan mode", chatHint: "Reads and plans, changes nothing until you approve the plan" },
+  {
+    id: "auto",
+    label: "Auto mode",
+    hint: "Claude checks each action, runs the lower-risk ones and blocks the rest. Not with Haiku",
+    chatLabel: "Auto mode",
+    chatHint: "Claude checks each action, runs the lower-risk ones without asking and blocks the rest",
+  },
+  {
+    id: "bypassPermissions",
+    label: "Bypass permissions",
+    hint: "Runs everything without checks. Only for repos you trust",
+    chatLabel: "Bypass permissions",
+    chatHint: "Runs everything without asking. Only for repos you trust",
+  },
+];
+
+/** Why a mode can't be used with a model, if it can't: Auto mode isn't available on every model (not Haiku). */
+export const modeUnavailable = (mode: PermissionMode, model: ModelChoice | "" | undefined, models: ModelInfo[] = FALLBACK_MODELS) => {
+  if (mode !== "auto" || !model) return undefined;
+  const info = models.find((m) => m.value === model);
+  return info && !info.autoMode ? `Auto mode isn't available with ${info.label}` : undefined;
+};
+
+/** A known permission mode, or undefined. */
+export const asPermissionMode = (v: unknown) => PERMISSION_MODES.find((m) => m.id === v)?.id;
+
+/**
+ * A model you can pick, as the CLI lists it (the same list as Claude Code's model picker in VS Code).
+ * `value` is what goes to `claude --model`: an alias like "opus" or an id like "claude-fable-5[1m]".
+ */
+export interface ModelInfo {
+  value: string;
+  label: string; // with the version, e.g. "Opus 5" or "Opus 5 with 1M context"
+  detail?: string; // e.g. "Best for everyday, complex tasks · ~2× usage vs Sonnet"
+  resolved?: string; // the model id it runs today, e.g. "claude-opus-5"
+  efforts: Effort[]; // thinking effort levels it accepts; empty = none
+  autoMode: boolean; // whether Auto mode works with it
+}
+
+/** A model value for `claude --model`. Any string the CLI listed; the format keeps it from reading as a flag. */
+export type ModelChoice = string;
+const MODEL_VALUE = /^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,80}$/;
+
+/** Thinking effort passed to `claude --effort`. */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export const EFFORTS: { id: Effort; label: string; hint: string }[] = [
+  { id: "low", label: "Low", hint: "Quick answers, fewest tokens" },
+  { id: "medium", label: "Medium", hint: "Balanced" },
+  { id: "high", label: "High", hint: "Thinks more on harder problems" },
+  { id: "xhigh", label: "Extra high", hint: "Deep thinking for tough coding tasks" },
+  { id: "max", label: "Max", hint: "Most thinking, most tokens" },
+];
+
+const ALL_EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** Used when the CLI can't be asked for its list. Versions are left out: they depend on the account and CLI. */
+export const FALLBACK_MODELS: ModelInfo[] = [
+  { value: "sonnet", label: "Sonnet", detail: "Fast and capable for everyday coding. Lighter on your limit", efforts: ALL_EFFORTS, autoMode: true },
+  { value: "opus", label: "Opus", detail: "For complex coding and long tasks", efforts: ALL_EFFORTS, autoMode: true },
+  { value: "fable", label: "Fable", detail: "Most capable, for the hardest work. Uses your limit fastest", efforts: ALL_EFFORTS, autoMode: true },
+  { value: "haiku", label: "Haiku", detail: "Fastest and lightest, for quick questions", efforts: [], autoMode: false },
+];
+
+/** A well-formed model value, or undefined. Whether the CLI knows it is checked against its list (lib/models.ts). */
+export const asModel = (v: unknown) => (typeof v === "string" && MODEL_VALUE.test(v) ? v : undefined);
+/** A known effort level, or undefined for the default. */
+export const asEffort = (v: unknown) => EFFORTS.find((e) => e.id === v)?.id;
 
 export interface TaskEvent {
   t: number;
@@ -71,15 +160,67 @@ export interface TaskEvent {
   agent?: string;
   text: string;
   images?: string[]; // file names of images attached to a "you" event
+  final?: boolean; // a subagent's report back to the session that gave it the task
+}
+
+/** One question from Claude's AskUserQuestion tool. */
+export interface ApprovalQuestion {
+  question: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
+/** Something a live session is waiting on you to approve or answer. */
+export interface Approval {
+  id: string; // the CLI's request_id
+  agent?: string; // subagent asking, when it isn't the session itself
+  tool: string;
+  summary: string; // "Run pnpm lint-checktypes", "Edit src/table.tsx"
+  detail?: string; // Claude's own description of the call
+  questions?: ApprovalQuestion[]; // set for AskUserQuestion: answer instead of allow/deny
+  rule?: string; // what "Always allow" adds for the rest of the session, e.g. "Bash(pnpm lint-checktypes)"
+  t: number;
+}
+
+export type ApprovalDecision = "allow" | "always" | "deny" | "answer";
+
+/** A past Claude Code conversation in a repo, read from ~/.claude/projects (VS Code, terminal or SDK runs). */
+export interface PastSession {
+  id: string; // Claude Code's session id
+  title: string; // your /rename title, else Claude's own title, else the first message
+  agent: string | null; // the agent it ran as, if any
+  source: string; // "VS Code", "Terminal", "Agent Deck", …
+  branch?: string;
+  startedAt: number;
+  updatedAt: number;
+  prompts: number; // messages you sent
+}
+
+/** Tokens a task or session used, summed over every request to Claude (subagents included). */
+export interface TokenTotals {
+  input: number; // new, uncached input
+  cacheWrite: number; // input written to the prompt cache
+  cacheRead: number; // input read back from the cache (the cheap part)
+  output: number; // Claude's replies, thinking included
 }
 
 export interface TaskSummary {
   id: string;
   repo: string;
   agent: string | null; // null = let Claude choose
+  direct?: boolean; // the agent ran as the session itself (claude --agent); older tasks delegated through a main session
+  session?: boolean; // a live chat: one Claude Code process kept open between messages
+  approvals?: Approval[]; // open requests in a live session, oldest first; it waits until you answer
+  tokens?: TokenTotals;
+  context?: number; // tokens in the conversation as of the latest request: how full the context window is
+  contextWindow?: number; // the model's context window, when the CLI reports it
+  importedFrom?: string; // the Claude Code session this chat continues; the first resume forks it, so the original stays as it was
   title: string;
   status: TaskStatus;
   permissionMode: PermissionMode;
+  modelChoice?: ModelChoice; // what you picked; unset = the agent's or CLI default
+  effort?: Effort; // unset = the CLI default
   startedAt: number;
   endedAt?: number;
   sessionId?: string;

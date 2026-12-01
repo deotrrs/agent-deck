@@ -24,7 +24,7 @@ export default function AnalyticsView({
   repo: string;
   onOpenTask: (id: string) => void;
 }) {
-  const finished = tasks.filter((t) => t.status !== "running");
+  const finished = tasks.filter((t) => t.status !== "running" && t.status !== "waiting");
   const ok = finished.filter((t) => t.status === "done").length;
   const cost = tasks.reduce((n, t) => n + (t.costUsd ?? 0), 0);
   const allCost = allTasks.reduce((n, t) => n + (t.costUsd ?? 0), 0);
