@@ -21,6 +21,7 @@ import {
   type TaskDetail,
   type TaskEvent,
   type TaskSummary,
+  type TokenTotals,
 } from "./types";
 
 /** How a permission mode reads: sessions can ask you ("Ask first"), one-off tasks can't ("Ask (strict)"). */
@@ -46,6 +47,15 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+/** The result line's per-model totals for the process. */
+interface ModelUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  contextWindow?: number;
+}
+
 interface Usage {
   input_tokens?: number;
   cache_creation_input_tokens?: number;
@@ -62,6 +72,7 @@ interface Task extends TaskDetail {
   live?: boolean; // proc reads messages from stdin and stays open between turns
   announced?: boolean; // "Session started" already shown for the current process
   costBase?: number; // cost of earlier processes: total_cost_usd only counts the current one
+  tokensBase?: TokenTotals; // tokens of earlier processes: modelUsage only counts the current one
   ending?: "you" | "idle" | "limit"; // why we closed a live session's stdin
   idleTimer?: NodeJS.Timeout;
   pending?: Map<string, Pending>; // open approval requests by request_id
@@ -333,9 +344,21 @@ function handleLine(t: Task, line: string) {
 
   if (type === "result") {
     // The CLI reports each model's context window here.
-    const usageByModel = msg.modelUsage as Record<string, { contextWindow?: number }> | undefined;
+    const usageByModel = msg.modelUsage as Record<string, ModelUsage> | undefined;
     const window = (t.model && usageByModel?.[t.model]?.contextWindow) || Math.max(0, ...Object.values(usageByModel ?? {}).map((m) => m.contextWindow ?? 0));
     if (window > 0) t.contextWindow = window;
+    // The exact totals for this process, subagents included. The assistant lines only give a running estimate:
+    // their output_tokens are counted when the reply starts, so they leave out most of the output.
+    if (usageByModel && Object.keys(usageByModel).length) {
+      const base = t.tokensBase ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+      const sum = (k: keyof ModelUsage) => Object.values(usageByModel).reduce((n, m) => n + (Number(m[k]) || 0), 0);
+      t.tokens = {
+        input: base.input + sum("inputTokens"),
+        cacheWrite: base.cacheWrite + sum("cacheCreationInputTokens"),
+        cacheRead: base.cacheRead + sum("cacheReadInputTokens"),
+        output: base.output + sum("outputTokens"),
+      };
+    }
     // total_cost_usd adds up within one process and starts over in the next, so add earlier processes back in.
     // duration_ms and num_turns are per turn.
     if (typeof msg.total_cost_usd === "number") t.costUsd = (t.costBase ?? 0) + msg.total_cost_usd;
@@ -613,6 +636,8 @@ function run(t: Task, prompt: string, resume?: string) {
   t.announced = false;
   t.ending = undefined;
   t.costBase = t.costUsd ?? 0;
+  t.tokensBase = t.tokens ? { ...t.tokens } : undefined;
+  t.usageById = undefined;
   t.interrupting = false;
   dropAllApprovals(t); // anything still open belonged to the previous process
   clearIdle(t);
