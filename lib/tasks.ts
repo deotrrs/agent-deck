@@ -3,11 +3,12 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { CLAUDE_BIN, DATA_DIR } from "./config";
+import { CHAT_DIR, CLAUDE_BIN, DATA_DIR } from "./config";
 import { describeTool, short } from "./describe";
 import { cachedModels } from "./models";
 import { removeImages, saveImages, taskUploadDir, type ImageUpload } from "./uploads";
 import {
+  MAX_QUEUED,
   PERMISSION_MODES,
   asPermissionMode,
   modeUnavailable,
@@ -18,6 +19,7 @@ import {
   type ModelChoice,
   type PastSession,
   type PermissionMode,
+  type QueuedMessage,
   type TaskDetail,
   type TaskEvent,
   type TaskSummary,
@@ -78,6 +80,8 @@ interface Task extends TaskDetail {
   pending?: Map<string, Pending>; // open approval requests by request_id
   interrupting?: boolean; // we asked the CLI to stop the current turn
   usageById?: Map<string, Usage>; // per API request (message id): a reply can arrive in several parts
+  queue?: QueuedMessage[]; // messages sent while it was working
+  procMode?: PermissionMode; // the mode the live process is in now (t.permissionMode can be ahead of it)
 }
 
 interface Store {
@@ -102,6 +106,8 @@ function load() {
         ...t,
         status: t.status === "running" || t.status === "waiting" ? "interrupted" : t.status,
         approvals: undefined, // requests died with their process
+        queued: undefined, // nothing is left running to send them after
+        ranWith: t.ranWith ?? { model: t.modelChoice, effort: t.effort },
         activeAgents: [],
         repoPath: "",
         toolAgents: new Map(),
@@ -153,6 +159,8 @@ export function summary(t: Task): TaskSummary {
     turns: t.turns,
     activeAgents: t.activeAgents,
     approvals: t.pending?.size ? [...t.pending.values()].map((p) => p.approval) : undefined,
+    queued: t.queue?.length ? t.queue : undefined,
+    ranWith: t.ranWith,
     tokens: t.tokens,
     context: t.context,
     contextWindow: t.contextWindow,
@@ -265,6 +273,7 @@ function handleLine(t: Task, line: string) {
   // The CLI reports mode changes, including ones it makes itself (leaving plan mode once you approve a plan).
   if (type === "system" && msg.subtype === "status" && typeof msg.permissionMode === "string") {
     const mode = asPermissionMode(msg.permissionMode);
+    if (mode) t.procMode = mode;
     if (mode && mode !== t.permissionMode) {
       t.permissionMode = mode;
       changed(t);
@@ -407,8 +416,10 @@ function clearIdle(t: Task) {
   t.idleTimer = undefined;
 }
 
-/** A live session finished a turn: the process stays open and it's your turn. */
+/** A live session finished a turn: send what you queued meanwhile, or wait for you with the process open. */
 function turnDone(t: Task) {
+  // Ending the session (End) lets the turn finish and the process exit; what you queued isn't sent then.
+  if (!t.ending && sendQueued(t)) return;
   t.status = "waiting";
   t.endedAt = Date.now();
   // Background subagents keep working between turns.
@@ -622,6 +633,8 @@ function run(t: Task, prompt: string, resume?: string) {
   if (t.direct && t.agent) args.push("--agent", t.agent);
   if (t.modelChoice) args.push("--model", t.modelChoice);
   if (t.effort) args.push("--effort", t.effort);
+  // Just chat runs inside agent-deck/.data: load only user settings, so agent-deck's own CLAUDE.md stays out.
+  if (t.repoPath === CHAT_DIR) args.push("--setting-sources", "user");
   t.background ??= new Map(); // tasks loaded before a dev hot reload don't have it yet
   // Let Claude read this task's images, including ones from earlier turns.
   // A live process is started once, so create the folder up front for images sent later.
@@ -639,6 +652,8 @@ function run(t: Task, prompt: string, resume?: string) {
   t.tokensBase = t.tokens ? { ...t.tokens } : undefined;
   t.usageById = undefined;
   t.interrupting = false;
+  t.ranWith = { model: t.modelChoice, effort: t.effort };
+  t.procMode = t.permissionMode;
   dropAllApprovals(t); // anything still open belonged to the previous process
   clearIdle(t);
   t.activeAgents = [];
@@ -725,6 +740,11 @@ function finish(t: Task, status: Task["status"], message?: string) {
   t.activeAgents = [];
   t.proc = undefined;
   changed(t);
+  // What you queued goes out as the next run, unless this one failed, was stopped or you ended the session.
+  if (t.queue?.length) {
+    if (status === "done" && !t.ending) sendQueued(t);
+    else dropQueue(t, status === "done" ? "the session was ended" : `the run ended (${status})`);
+  }
 }
 
 export function startTask(opts: {
@@ -770,79 +790,161 @@ export function startTask(opts: {
   return summary(t);
 }
 
-export function replyTask(
-  id: string,
-  repoPath: string,
-  prompt: string,
-  uploads: ImageUpload[] = [],
-  picks: { modelChoice?: ModelChoice | null; effort?: Effort | null; permissionMode?: PermissionMode } = {},
-): TaskSummary {
-  load();
-  const t = store.tasks.get(id);
-  if (!t) throw new Error("Task not found");
-  if (t.status === "running") throw new Error("Task is still running");
-  // A session whose first process died before it started can begin again; a task can't.
-  if (!t.sessionId && !t.session) throw new Error("This task has no session to continue");
-  t.repoPath = repoPath;
-  const before = `${t.modelChoice}|${t.effort}`;
-  // null = back to the default, undefined = keep what the task used last time.
+export interface Picks {
+  modelChoice?: ModelChoice | null; // null = back to the default, undefined = keep
+  effort?: Effort | null;
+  permissionMode?: PermissionMode;
+}
+
+const isBypass = (m?: PermissionMode) => m === "bypassPermissions";
+
+/** Model, effort and bypass are set when a process starts; changing them means resuming in a new one. */
+function needsRestart(t: Task) {
+  return (
+    (t.ranWith?.model ?? "") !== (t.modelChoice ?? "") ||
+    (t.ranWith?.effort ?? "") !== (t.effort ?? "") ||
+    isBypass(t.procMode) !== isBypass(t.permissionMode)
+  );
+}
+
+function setProcMode(t: Task) {
+  t.procMode = t.permissionMode;
+  writeJson(t, {
+    type: "control_request",
+    request_id: `mode-${randomUUID().slice(0, 8)}`,
+    request: { subtype: "set_permission_mode", mode: t.permissionMode },
+  });
+}
+
+/**
+ * Change a task's model, effort or permission mode, also while it works. A live process switches the mode right
+ * away (except into or out of bypass); everything else applies from the next turn.
+ */
+function applyPicks(t: Task, repoPath: string, picks: Picks) {
   const nextModel = picks.modelChoice !== undefined ? (picks.modelChoice ?? undefined) : t.modelChoice;
+  const nextEffort = picks.effort !== undefined ? (picks.effort ?? undefined) : t.effort;
   const nextMode = picks.permissionMode ?? t.permissionMode;
   const unavailable = modeUnavailable(nextMode, nextModel, cachedModels(repoPath));
   if (unavailable) throw new Error(`${unavailable}. Pick another model or mode.`);
+  const alive = Boolean(t.proc);
+  const later = alive ? " (from the next turn)" : "";
+  if (nextModel !== t.modelChoice && alive) push(t, { kind: "system", text: `Model: ${nextModel ?? "default"}${later}` });
+  if (nextEffort !== t.effort && alive) push(t, { kind: "system", text: `Effort: ${nextEffort ?? "default"}${later}` });
   t.modelChoice = nextModel;
-  if (picks.effort !== undefined) t.effort = picks.effort ?? undefined;
-  const beforeMode = t.permissionMode;
-  t.permissionMode = nextMode;
-  const modeChanged = t.permissionMode !== beforeMode;
-  // Model and effort are set at start. The CLI can switch the permission mode live, except into or out of
-  // bypassPermissions, which it only allows for a process started that way.
-  const picksChanged =
-    `${t.modelChoice}|${t.effort}` !== before ||
-    (modeChanged && (beforeMode === "bypassPermissions" || t.permissionMode === "bypassPermissions"));
-  const isLive = t.session && t.live && t.proc && t.status === "waiting";
-  if (modeChanged) push(t, { kind: "system", text: `Permission mode: ${modeLabel(t.permissionMode, t.session)}` });
-  if (t.session && !isLive) makeRoom(t);
-  const images = saveImages(id, uploads);
-  const text = withImages(t, prompt, images);
-  push(t, { kind: "you", text: prompt, ...(images.length ? { images } : {}) });
+  t.effort = nextEffort;
+  if (nextMode !== t.permissionMode) {
+    t.permissionMode = nextMode;
+    const now = t.live && alive && !isBypass(t.procMode) && !isBypass(nextMode);
+    if (now) setProcMode(t);
+    push(t, { kind: "system", text: `Permission mode: ${modeLabel(nextMode, t.session)}${now ? "" : later}` });
+  }
+  changed(t);
+}
 
-  if (isLive && !picksChanged) {
-    // Same process: just send the next message.
+/** Send a message as the next turn: in the open process if it can take it, else resume in a new one. */
+function dispatch(t: Task, text: string) {
+  const p = t.proc;
+  if (t.live && p && !needsRestart(t)) {
     t.status = "running";
     t.endedAt = undefined;
     if (t.agent && !t.activeAgents.includes(t.agent)) t.activeAgents = [t.agent, ...t.activeAgents];
     clearIdle(t);
     changed(t);
-    if (modeChanged) {
-      writeJson(t, {
-        type: "control_request",
-        request_id: `mode-${randomUUID().slice(0, 8)}`,
-        request: { subtype: "set_permission_mode", mode: t.permissionMode },
-      });
-    }
+    if (t.procMode !== t.permissionMode) setProcMode(t);
     sendLine(t, text);
-  } else if (isLive) {
-    // New model, effort, or bypass mode: those are set at start, so let this process exit and resume in a new one.
-    const old = t.proc!;
+  } else if (t.live && p) {
+    // Let this process exit and resume the conversation in a new one with the new picks.
     t.proc = undefined; // the current() guard now ignores the old process
     clearIdle(t);
     t.status = "running";
     changed(t);
     let started = false;
-    const next = () => {
+    p.once("close", () => {
       if (started) return;
       started = true;
-      run(t, text, t.sessionId);
-    };
-    old.once("close", next);
-    old.stdin?.end();
+      if (t.status === "running" && !t.proc) run(t, text, t.sessionId); // not if you stopped it meanwhile
+    });
+    p.stdin?.end();
     setTimeout(() => {
-      if (old.exitCode === null && old.signalCode === null) old.kill("SIGKILL");
+      if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");
     }, 5000).unref?.();
   } else {
     run(t, text, t.sessionId);
   }
+}
+
+/** Before a message that starts a process: a task needs a conversation to resume, a session a free slot. */
+function readyToStart(t: Task) {
+  if (t.live && t.proc) return;
+  // A session whose first process died before it started can begin again; a task can't.
+  if (!t.sessionId && !t.session) throw new Error("This task has no session to continue");
+  if (t.session) makeRoom(t);
+}
+
+/** Send everything queued as one message, so it is one turn. Returns false when nothing was queued. */
+function sendQueued(t: Task): boolean {
+  const q = t.queue;
+  if (!q?.length) return false;
+  t.queue = undefined;
+  try {
+    readyToStart(t);
+  } catch (err) {
+    t.queue = q;
+    dropQueue(t, (err as Error).message.toLowerCase());
+    return false;
+  }
+  for (const m of q) push(t, { kind: "you", text: m.text, ...(m.images?.length ? { images: m.images } : {}) });
+  dispatch(t, q.map((m) => withImages(t, m.text, m.images ?? [])).join("\n\n"));
+  return true;
+}
+
+function dropQueue(t: Task, why: string) {
+  const q = t.queue;
+  if (!q?.length) return;
+  t.queue = undefined;
+  push(t, { kind: "system", text: `Not sent, because ${why}: ${q.map((m) => `"${short(m.text, 120)}"`).join(", ")}` });
+}
+
+/** Change the picks without a message (the menus in the reply box). */
+export function setPicks(id: string, repoPath: string, picks: Picks): TaskSummary {
+  load();
+  const t = store.tasks.get(id);
+  if (!t) throw new Error("Task not found");
+  t.repoPath = repoPath;
+  applyPicks(t, repoPath, picks);
+  return summary(t);
+}
+
+/** Take back a message that is still queued. */
+export function unqueue(id: string, queuedId: string): TaskSummary {
+  const t = store.tasks.get(id);
+  if (!t) throw new Error("Task not found");
+  if (!t.queue?.some((m) => m.id === queuedId)) throw new Error("That message was already sent");
+  t.queue = t.queue.filter((m) => m.id !== queuedId);
+  changed(t);
+  return summary(t);
+}
+
+/** A follow-up. While Claude works it is queued and goes out when the turn ends. */
+export function replyTask(id: string, repoPath: string, prompt: string, uploads: ImageUpload[] = [], picks: Picks = {}): TaskSummary {
+  load();
+  const t = store.tasks.get(id);
+  if (!t) throw new Error("Task not found");
+  const working = t.status === "running";
+  if (!working && !t.sessionId && !t.session) throw new Error("This task has no session to continue");
+  if (working && (t.queue?.length ?? 0) >= MAX_QUEUED) throw new Error(`${MAX_QUEUED} messages are already waiting`);
+  t.repoPath = repoPath;
+  if (!working) readyToStart(t);
+  applyPicks(t, repoPath, picks);
+  const images = saveImages(id, uploads);
+  if (working) {
+    const m: QueuedMessage = { id: randomUUID().slice(0, 8), text: prompt, t: Date.now(), ...(images.length ? { images } : {}) };
+    t.queue = [...(t.queue ?? []), m];
+    changed(t);
+    return summary(t);
+  }
+  push(t, { kind: "you", text: prompt, ...(images.length ? { images } : {}) });
+  dispatch(t, withImages(t, prompt, images));
   return summary(t);
 }
 
@@ -912,6 +1014,7 @@ export function endSession(id: string) {
 export function stopTask(id: string) {
   const t = store.tasks.get(id);
   if (!t || t.status !== "running") return false;
+  dropQueue(t, "you stopped Claude");
   const p = t.proc;
   if (t.live && p) {
     // Ask the CLI to stop the turn: the session stays open and goes back to your turn.

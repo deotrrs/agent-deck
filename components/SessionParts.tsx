@@ -2,10 +2,11 @@
 
 // Pieces shared by the console (one-off tasks) and the chat window (sessions).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
 import RunPicks from "./RunPicks";
+import { modelLabel, useModels } from "./useModels";
 import {
   type Approval,
   type ApprovalDecision,
@@ -117,6 +118,130 @@ export function ColdCacheNote({ task, onNewChat }: { task: TaskDetail; onNewChat
   );
 }
 
+// Switching model (or maybe effort) on a chat this big makes the next turn write it all to the cache again.
+const RECACHE_WARN_TOKENS = 20_000;
+
+/**
+ * Shown under the menus when the picked model or effort differs from what the conversation ran with: the next turn
+ * starts a new process and writes the whole conversation to the prompt cache again. Undo goes back.
+ */
+export function RecacheNote({
+  task,
+  model,
+  effort,
+  onUndo,
+}: {
+  task: TaskSummary;
+  model: ModelChoice | "";
+  effort: Effort | "";
+  onUndo: () => void;
+}) {
+  const models = useModels(task.repo);
+  const ran = task.ranWith;
+  if (!ran || !task.context || task.context < RECACHE_WARN_TOKENS) return null;
+  const modelChanged = model !== (ran.model ?? "");
+  const effortChanged = effort !== (ran.effort ?? "");
+  if (!modelChanged && !effortChanged) return null;
+  const size = `~${fmtTokens(task.context)} tokens`;
+  return (
+    <div className="cold-note" role="note">
+      <span>
+        {modelChanged ? (
+          <>
+            Switching to {modelLabel(models, model || undefined)} <b>re-caches {size}</b> on the next turn.
+          </>
+        ) : (
+          <>
+            Changing effort <b>may re-cache {size}</b> on the next turn.
+          </>
+        )}
+      </span>
+      <button className="ghost small" onClick={onUndo}>
+        Undo
+      </button>
+    </div>
+  );
+}
+
+/** Messages sent while Claude works. They go out together when the turn ends; × takes one back. */
+export function QueuedList({ task, onError }: { task: TaskSummary; onError: (msg: string) => void }) {
+  if (!task.queued?.length) return null;
+  const remove = (qid: string) => api(`/api/tasks/${task.id}?queued=${encodeURIComponent(qid)}`, { method: "DELETE" }).catch((e) => onError(e.message));
+  return (
+    <div className="queued">
+      <div className="queued-head">Queued · sends when Claude finishes this turn</div>
+      {task.queued.map((m) => (
+        <div key={m.id} className="queued-item">
+          <span className="clamp1">{m.text}</span>
+          {m.images?.length ? <small>{m.images.length === 1 ? "1 image" : `${m.images.length} images`}</small> : null}
+          <button className="icon" aria-label="Remove from queue" title="Take this message back" onClick={() => remove(m.id)}>
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The model, effort and permission mode menus for an existing task. A change is saved on the task right away
+ * (PATCH), also while it works: the mode switches live, model and effort apply from the next turn. The local
+ * value shows until the task's own update arrives.
+ */
+export function useTaskPicks(task: TaskSummary | null, onError: (msg: string | null) => void) {
+  const [model, setModel] = useState<ModelChoice | "" | null>(null);
+  const [effort, setEffort] = useState<Effort | "" | null>(null);
+  const [mode, setMode] = useState<PermissionMode | null>(null);
+  const id = task?.id;
+  useEffect(() => {
+    setModel(null);
+    setEffort(null);
+    setMode(null);
+  }, [id]);
+  const save = async (body: Record<string, string>, reset: () => void) => {
+    if (!id) return;
+    onError(null);
+    try {
+      await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      reset();
+    }
+  };
+  const pickedModel = model ?? task?.modelChoice ?? "";
+  const pickedEffort = effort ?? task?.effort ?? "";
+  const pickedMode: PermissionMode = mode ?? task?.permissionMode ?? "acceptEdits";
+  return {
+    pickedModel,
+    pickedEffort,
+    pickedMode,
+    onModel: (m: ModelChoice | "") => {
+      setModel(m);
+      save({ model: m }, () => setModel(null));
+    },
+    onEffort: (e: Effort | "") => {
+      setEffort(e);
+      save({ effort: e }, () => setEffort(null));
+    },
+    onMode: (m: PermissionMode) => {
+      setMode(m);
+      save({ permissionMode: m }, () => setMode(null));
+    },
+    /** Back to what the conversation ran with, so the next turn keeps its cache. */
+    undo: () => {
+      const ran = task?.ranWith;
+      if (!ran) return;
+      setModel(ran.model ?? "");
+      setEffort(ran.effort ?? "");
+      save({ model: ran.model ?? "", effort: ran.effort ?? "" }, () => {
+        setModel(null);
+        setEffort(null);
+      });
+    },
+  };
+}
+
 /** A task's summary and events, kept live over SSE. */
 export function useTaskStream(id: string | null) {
   const [task, setTask] = useState<TaskDetail | null>(null);
@@ -212,8 +337,12 @@ export function ReplyBox({
   onMode,
   chatModes,
   repo,
+  queueing,
+  notice,
 }: {
   repo: string; // for the CLI's model list
+  queueing?: boolean; // Claude is working: the message waits for the turn to end
+  notice?: ReactNode; // shown between the box and its errors, e.g. the re-cache note
   placeholder: string;
   model: ModelChoice | "";
   effort: Effort | "";
@@ -297,9 +426,14 @@ export function ReplyBox({
               chatModes={chatModes}
             />
             <span className="grow" />
-            <span className="reply-keys">Enter to send · Shift+Enter for a new line</span>
-            <button className="primary small" onClick={send} disabled={busy || (!reply.trim() && !attach.images.length)}>
-              Send
+            <span className="reply-keys">{queueing ? "Enter to queue" : "Enter to send"} · Shift+Enter for a new line</span>
+            <button
+              className="primary small"
+              onClick={send}
+              disabled={busy || (!reply.trim() && !attach.images.length)}
+              title={queueing ? "Sends when Claude finishes this turn" : undefined}
+            >
+              {queueing ? "Queue" : "Send"}
             </button>
           </div>
         </div>
@@ -308,6 +442,7 @@ export function ReplyBox({
       {mode === "bypassPermissions" && onMode && (
         <p className="hint warn">Bypass runs every command without asking. Use only on repos you trust.</p>
       )}
+      {notice}
       {attach.error && <p className="hint error">{attach.error}</p>}
       {err && <p className="hint error">{err}</p>}
     </>

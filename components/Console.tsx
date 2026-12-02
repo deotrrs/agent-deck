@@ -4,8 +4,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, duration, money } from "./api";
-import { ApprovalCard, ColdCacheNote, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream, who } from "./SessionParts";
-import { EFFORTS, type Effort, type ModelChoice, type PermissionMode, type TaskSummary } from "@/lib/types";
+import {
+  ApprovalCard,
+  ColdCacheNote,
+  EventLog,
+  QueuedList,
+  RecacheNote,
+  ReplyBox,
+  UsageMeter,
+  statusOf,
+  useTaskPicks,
+  useTaskStream,
+  who,
+} from "./SessionParts";
+import { EFFORTS, type TaskSummary } from "@/lib/types";
 
 interface Props {
   tasks: TaskSummary[];
@@ -31,10 +43,7 @@ function TaskPane({
 }) {
   const task = useTaskStream(id);
   const [err, setErr] = useState<string | null>(null);
-  // null = keep what the task used last time.
-  const [model, setModel] = useState<ModelChoice | "" | null>(null);
-  const [effort, setEffort] = useState<Effort | "" | null>(null);
-  const [perm, setPerm] = useState<PermissionMode | null>(null);
+  const picks = useTaskPicks(task, setErr);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -45,9 +54,7 @@ function TaskPane({
 
   if (!task) return <div className="console-body loading">Connecting…</div>;
 
-  const pickedModel = model ?? task.modelChoice ?? "";
-  const pickedEffort = effort ?? task.effort ?? "";
-  const pickedMode = perm ?? task.permissionMode;
+  const running = task.status === "running";
   const pill = statusOf(task);
   const stop = () => api(`/api/tasks/${id}`, { method: "DELETE" }).catch((e) => setErr(e.message));
   const remove = async () => {
@@ -69,18 +76,17 @@ function TaskPane({
     }
   };
   const waiting = task.session && task.status === "waiting"; // a live session, your turn
-  const placeholder = !task.session
-    ? "Send a follow-up to continue this conversation (starts a new run)… paste or drop images"
-    : waiting
-      ? `Message ${who(task.agent)}… paste or drop images`
-      : `Message ${who(task.agent)} to pick the session up again…`;
+  const placeholder = running
+    ? "Claude is working. Your message waits for this run to end…"
+    : !task.session
+      ? "Send a follow-up to continue this conversation (starts a new run)… paste or drop images"
+      : waiting
+        ? `Message ${who(task.agent)}… paste or drop images`
+        : `Message ${who(task.agent)} to pick the session up again…`;
   const send = async (prompt: string, images: string[]) => {
     setErr(null);
-    const t = await api<TaskSummary>(`/api/tasks/${id}`, {
-      method: "POST",
-      body: JSON.stringify({ prompt, images, model: pickedModel, effort: pickedEffort, permissionMode: pickedMode }),
-    });
-    setPerm(null);
+    // The picks are already on the task; a message only carries the text.
+    const t = await api<TaskSummary>(`/api/tasks/${id}`, { method: "POST", body: JSON.stringify({ prompt, images }) });
     onStarted(t);
   };
 
@@ -142,19 +148,22 @@ function TaskPane({
           ))}
         </div>
       )}
-      {task.status !== "running" && (task.sessionId || task.session) && <ColdCacheNote task={task} />}
-      {task.status !== "running" && (task.sessionId || task.session) && (
+      <QueuedList task={task} onError={setErr} />
+      {!running && (task.sessionId || task.session) && <ColdCacheNote task={task} />}
+      {(running || task.sessionId || task.session) && (
         <ReplyBox
           placeholder={placeholder}
-          model={pickedModel}
-          effort={pickedEffort}
-          onModel={setModel}
-          onEffort={setEffort}
+          model={picks.pickedModel}
+          effort={picks.pickedEffort}
+          onModel={picks.onModel}
+          onEffort={picks.onEffort}
           onSend={send}
-          mode={pickedMode}
-          onMode={setPerm}
+          mode={picks.pickedMode}
+          onMode={picks.onMode}
           chatModes={!!task.session}
           repo={task.repo}
+          queueing={running}
+          notice={<RecacheNote task={task} model={picks.pickedModel} effort={picks.pickedEffort} onUndo={picks.undo} />}
         />
       )}
       {err && <p className="hint error">{err}</p>}

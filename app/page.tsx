@@ -10,7 +10,8 @@ import ChangesView from "@/components/ChangesView";
 import AnalyticsView from "@/components/AnalyticsView";
 import Console from "@/components/Console";
 import ChatWindow from "@/components/ChatWindow";
-import type { RepoInfo, RepoSummary, RootInfo, TaskSummary } from "@/lib/types";
+import RepoMenu from "@/components/RepoMenu";
+import { CHAT_REPO, type RepoInfo, type RepoSummary, type RootInfo, type TaskSummary } from "@/lib/types";
 
 type Tab = "overview" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
 
@@ -53,8 +54,9 @@ export default function Home() {
         setRoots(d.roots);
         setRepos(d.repos);
         const saved = readLS(LS_REPO);
+        if (saved === CHAT_REPO) return setRepo(CHAT_REPO);
         const pick = d.repos.find((r) => r.id === saved) ?? d.repos.find((r) => r.hasClaude) ?? d.repos[0];
-        if (pick) setRepo(pick.id);
+        setRepo(pick?.id ?? CHAT_REPO);
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -103,6 +105,7 @@ export default function Home() {
     return () => clearInterval(id);
   }, [running, refreshSummary]);
 
+  const chatOnly = repo === CHAT_REPO;
   const repoTasks = useMemo(() => tasks.filter((t) => t.repo === repo), [tasks, repo]);
   const current = repos.find((r) => r.id === repo);
   const missingRoots = roots.filter((r) => !r.exists);
@@ -155,8 +158,13 @@ export default function Home() {
 
   // A chat belongs to the repo it was opened in.
   useEffect(() => setChat(null), [repo]);
+  // Leave a tab that Just chat doesn't have.
+  useEffect(() => {
+    if (chatOnly && (tab === "agents" || tab === "instructions" || tab === "changes")) setTab("overview");
+  }, [chatOnly, tab]);
 
-  const tabs: { id: Tab; label: string; count?: number }[] = [
+  // Just chat has no project files: no agents to edit, no CLAUDE.md, no git changes.
+  const allTabs: { id: Tab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
     { id: "analytics", label: "Analytics" },
     { id: "agents", label: "Agents", count: summary?.agents.length },
@@ -165,6 +173,7 @@ export default function Home() {
     { id: "instructions", label: "Instructions" },
     { id: "changes", label: "Changes", count: summary?.changedCount },
   ];
+  const tabs = chatOnly ? allTabs.filter((t) => t.id === "overview" || t.id === "analytics" || t.id === "commands" || t.id === "skills") : allTabs;
 
   return (
     <div className={`shell ${openTasks.length ? "with-console" : ""}`}>
@@ -181,36 +190,18 @@ export default function Home() {
             </button>
           ))}
         </nav>
-        <label className="repo-picker">
-          <div className="repo-dot">{current?.name[0]?.toUpperCase() ?? "?"}</div>
-          <div className="repo-text">
-            <strong>{current?.name ?? "No repo"}</strong>
-            <small>
-              {roots.length > 1 && current ? `${current.root} · ` : ""}
-              {summary?.branch ?? (summary ? "not a git repo" : "…")}
-            </small>
-          </div>
-          <select value={repo ?? ""} onChange={(e) => setRepo(e.target.value)} aria-label="Repository">
-            {roots.map((root) => {
-              const inRoot = repos.filter((r) => r.root === root.label);
-              if (!inRoot.length) return null;
-              const options = inRoot.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                  {r.hasClaude ? "  ✦" : ""}
-                </option>
-              ));
-              return roots.length > 1 ? (
-                <optgroup key={root.label} label={root.label}>
-                  {options}
-                </optgroup>
-              ) : (
-                options
-              );
-            })}
-          </select>
-          <span className="chev">▾</span>
-        </label>
+        <RepoMenu
+          roots={roots}
+          repos={repos}
+          repo={repo}
+          branch={summary?.branch ?? (summary ? "not a git repo" : "…")}
+          onPick={setRepo}
+          onAdded={(id, list) => {
+            setRepos(list);
+            setRepo(id);
+            setTab("overview");
+          }}
+        />
       </header>
 
       <main className="content">

@@ -1,4 +1,4 @@
-import { handle, json, resolveRepo } from "@/lib/config";
+import { handle, json, resolveProject } from "@/lib/config";
 import { changedFiles, fileDiff } from "@/lib/git";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export function GET(req: Request) {
   return handle(async () => {
     const params = new URL(req.url).searchParams;
-    const repoPath = resolveRepo(params.get("repo"));
+    const repoPath = resolveProject(params.get("repo"));
     const file = params.get("file");
     if (file) return json({ file, diff: await fileDiff(repoPath, file) });
     return json({ files: await changedFiles(repoPath) });

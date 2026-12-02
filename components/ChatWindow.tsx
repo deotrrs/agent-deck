@@ -5,7 +5,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { api, money, q, timeAgo } from "./api";
-import { ApprovalCard, ColdCacheNote, EventImages, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream } from "./SessionParts";
+import {
+  ApprovalCard,
+  ColdCacheNote,
+  EventImages,
+  EventLog,
+  QueuedList,
+  RecacheNote,
+  ReplyBox,
+  UsageMeter,
+  statusOf,
+  useTaskPicks,
+  useTaskStream,
+} from "./SessionParts";
 import type { AgentDef, Effort, ModelChoice, PastSession, PermissionMode, TaskDetail, TaskEvent, TaskSummary } from "@/lib/types";
 
 interface Props {
@@ -310,10 +322,11 @@ function Conversation({
   }, [task?.id, task?.status, task?.approvals?.length]);
   const [tab, setTab] = useState<"chat" | "activity">("chat");
   const [err, setErr] = useState<string | null>(null);
-  // null = keep what the session used last time.
-  const [model, setModel] = useState<ModelChoice | "" | null>(null);
-  const [effort, setEffort] = useState<Effort | "" | null>(null);
-  const [perm, setPerm] = useState<PermissionMode | null>(null);
+  // Before the first message the picks are local; after that they live on the task (useTaskPicks).
+  const [model, setModel] = useState<ModelChoice | "">("");
+  const [effort, setEffort] = useState<Effort | "">("");
+  const [perm, setPerm] = useState<PermissionMode>("acceptEdits");
+  const picks = useTaskPicks(task, setErr);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const speaker = task ? (task.direct ? task.agent : null) : agent;
@@ -324,18 +337,13 @@ function Conversation({
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [items.length, task?.events.length, task?.approvals?.length, tab]);
 
-  const pickedModel = model ?? task?.modelChoice ?? "";
-  const pickedEffort = effort ?? task?.effort ?? "";
-  // Follows the session (which can leave plan mode by itself) until you pick one.
-  const pickedMode: PermissionMode = perm ?? task?.permissionMode ?? "acceptEdits";
-  const modeProps = { mode: pickedMode, onMode: setPerm, chatModes: true, repo };
   const target = nameOf(agent);
   const label = agent ? `To ${target} (direct)` : "To Claude";
 
   const start = async (prompt: string, images: string[]) => {
     const t = await api<TaskSummary>("/api/tasks", {
       method: "POST",
-      body: JSON.stringify({ repo, prompt, images, agent, model: pickedModel, effort: pickedEffort, permissionMode: pickedMode, session: true }),
+      body: JSON.stringify({ repo, prompt, images, agent, model, effort, permissionMode: perm, session: true }),
     });
     onStarted(t);
     onSelect(agent, t.id);
@@ -358,13 +366,16 @@ function Conversation({
         <ReplyBox
           label={label}
           placeholder={`Message ${target}… paste or drop images`}
-          model={pickedModel}
-          effort={pickedEffort}
+          model={model}
+          effort={effort}
           onModel={setModel}
           onEffort={setEffort}
           onSend={start}
           autoFocus
-          {...modeProps}
+          mode={perm}
+          onMode={setPerm}
+          chatModes
+          repo={repo}
         />
       </div>
     );
@@ -377,11 +388,8 @@ function Conversation({
     setErr(null);
     // A one-off task becomes a chat first, so this message starts a session that resumes its conversation.
     if (!task.session) await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ session: true }) });
-    const t = await api<TaskSummary>(`/api/tasks/${task.id}`, {
-      method: "POST",
-      body: JSON.stringify({ prompt, images, model: pickedModel, effort: pickedEffort, permissionMode: pickedMode }),
-    });
-    setPerm(null); // the session holds the pick now
+    // The picks are already on the task; a message only carries the text.
+    const t = await api<TaskSummary>(`/api/tasks/${task.id}`, { method: "POST", body: JSON.stringify({ prompt, images }) });
     onStarted(t);
   };
   const stop = () => api(`/api/tasks/${task.id}`, { method: "DELETE" }).catch((e) => setErr(e.message));
@@ -405,7 +413,11 @@ function Conversation({
           <span>{money(task.costUsd)}</span>
         </span>
         {running && (
-          <button className="danger small" onClick={stop} title="Stop this answer; the session stays open">
+          <button
+            className="danger small"
+            onClick={stop}
+            title={`Stop this answer; the session stays open${task.queued?.length ? ". Queued messages are dropped" : ""}`}
+          >
             ■ Stop
           </button>
         )}
@@ -438,26 +450,32 @@ function Conversation({
           ))}
         </div>
       )}
+      <QueuedList task={task} onError={setErr} />
       {!running && <ColdCacheNote task={task} onNewChat={() => onSelect(agent, null)} />}
-      {!running && (
-        <ReplyBox
-          label={label}
-          placeholder={
-            !task.session
+      <ReplyBox
+        label={label}
+        placeholder={
+          running
+            ? `${nameOf(speaker)} is working. Your message waits for this turn to end…`
+            : !task.session
               ? `Message ${target} to continue this task as a chat…`
               : task.status === "waiting"
                 ? `Message ${target}… paste or drop images`
                 : `Message ${target} to pick this session up again…`
-          }
-          model={pickedModel}
-          effort={pickedEffort}
-          onModel={setModel}
-          onEffort={setEffort}
-          onSend={send}
-          autoFocus={task.status === "waiting"}
-          {...modeProps}
-        />
-      )}
+        }
+        model={picks.pickedModel}
+        effort={picks.pickedEffort}
+        onModel={picks.onModel}
+        onEffort={picks.onEffort}
+        mode={picks.pickedMode}
+        onMode={picks.onMode}
+        chatModes
+        repo={repo}
+        onSend={send}
+        queueing={running}
+        autoFocus={task.status === "waiting"}
+        notice={<RecacheNote task={task} model={picks.pickedModel} effort={picks.pickedEffort} onUndo={picks.undo} />}
+      />
       {err && <p className="hint error">{err}</p>}
     </div>
     {tab === "chat" && <Participants items={items} speaker={speaker} task={task} agents={agents} />}

@@ -36,6 +36,9 @@ export interface RepoInfo {
   hasClaude: boolean;
 }
 
+/** Repo id of "Just chat": general chats with no project, run in .data/chat. No real repo id starts with ":". */
+export const CHAT_REPO = ":chat";
+
 export interface RootInfo {
   label: string;
   path: string;
@@ -53,6 +56,7 @@ export interface RepoSummary {
   commands: CommandDef[];
   skills: SkillDef[];
   hasClaudeMd: boolean;
+  chat?: boolean; // "Just chat", not a project
 }
 
 export interface ChangedFile {
@@ -185,6 +189,15 @@ export interface Approval {
 
 export type ApprovalDecision = "allow" | "always" | "deny" | "answer";
 
+/** A message you sent while Claude was working. It waits for the turn to end. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  images?: string[]; // file names in the task's uploads folder
+  t: number;
+}
+export const MAX_QUEUED = 10;
+
 /** A past Claude Code conversation in a repo, read from ~/.claude/projects (VS Code, terminal or SDK runs). */
 export interface PastSession {
   id: string; // Claude Code's session id
@@ -212,6 +225,8 @@ export interface TaskSummary {
   direct?: boolean; // the agent ran as the session itself (claude --agent); older tasks delegated through a main session
   session?: boolean; // a live chat: one Claude Code process kept open between messages
   approvals?: Approval[]; // open requests in a live session, oldest first; it waits until you answer
+  queued?: QueuedMessage[]; // sent while Claude was working; they go out together when the turn ends
+  ranWith?: { model?: ModelChoice; effort?: Effort }; // picks the latest process started with (its prompt cache is for those)
   tokens?: TokenTotals;
   context?: number; // tokens in the conversation as of the latest request: how full the context window is
   contextWindow?: number; // the model's context window, when the CLI reports it

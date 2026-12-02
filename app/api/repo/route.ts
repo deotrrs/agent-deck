@@ -1,5 +1,6 @@
 import { readAgents, readClaudeMd, readCommands, readSkills } from "@/lib/claudefs";
 import { handle, json, parseRepoId, resolveRepo } from "@/lib/config";
+import { CHAT_REPO } from "@/lib/types";
 import { changedFiles, currentBranch } from "@/lib/git";
 import type { RepoSummary } from "@/lib/types";
 
@@ -17,10 +18,11 @@ export function GET(req: Request) {
       readSkills(repoPath),
       readClaudeMd(repoPath),
     ]);
+    const chat = name === CHAT_REPO;
     const summary: RepoSummary = {
       id: name!,
-      name: parseRepoId(name!)!.name,
-      root: parseRepoId(name!)!.root.label,
+      name: chat ? "Just chat" : parseRepoId(name!)!.name,
+      root: chat ? "" : parseRepoId(name!)!.root.label,
       path: repoPath,
       branch,
       changedCount: changes.length,
@@ -28,6 +30,7 @@ export function GET(req: Request) {
       commands,
       skills,
       hasClaudeMd: md.exists,
+      chat,
     };
     return json(summary);
   });

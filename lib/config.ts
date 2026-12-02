@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CHAT_REPO } from "./types";
 
 export interface ProjectRoot {
   label: string; // short name shown in the repo picker, e.g. "develop"
@@ -59,6 +61,18 @@ export function parseRepoId(id: string): { root: ProjectRoot; name: string } | n
 /** Where task history is stored. */
 export const DATA_DIR = path.join(process.cwd(), ".data");
 
+/**
+ * Where "Just chat" sessions run. It has its own `git init` so Claude doesn't see agent-deck's repo, and its
+ * sessions pass `--setting-sources user` so agent-deck's CLAUDE.md (a parent folder) isn't loaded.
+ */
+export const CHAT_DIR = path.join(DATA_DIR, "chat");
+
+function ensureChatDir() {
+  if (fs.existsSync(path.join(CHAT_DIR, ".git"))) return;
+  fs.mkdirSync(CHAT_DIR, { recursive: true });
+  execFileSync("git", ["init", "--quiet"], { cwd: CHAT_DIR });
+}
+
 /** User-level Claude Code config (~/.claude). */
 export const USER_CLAUDE_DIR = path.join(os.homedir(), ".claude");
 
@@ -73,6 +87,10 @@ export class HttpError extends Error {
 
 /** Resolve a repo id to an absolute path, refusing anything outside the project roots. */
 export function resolveRepo(id: string | null | undefined): string {
+  if (id === CHAT_REPO) {
+    ensureChatDir();
+    return CHAT_DIR;
+  }
   const parsed = id ? parseRepoId(id) : null;
   const name = parsed?.name;
   if (!parsed || !name || name.includes("/") || name.includes("\\") || name.includes(":") || name.startsWith(".")) {
@@ -83,6 +101,12 @@ export function resolveRepo(id: string | null | undefined): string {
     throw new HttpError(404, `Repo not found: ${id}`);
   }
   return full;
+}
+
+/** Like resolveRepo(), but refuses "Just chat" for things that only make sense in a project. */
+export function resolveProject(id: string | null | undefined): string {
+  if (id === CHAT_REPO) throw new HttpError(400, "Just chat has no project files");
+  return resolveRepo(id);
 }
 
 /** Folder name of a repo id ("dev:my-app" -> "my-app"). */

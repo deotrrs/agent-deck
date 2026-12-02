@@ -225,16 +225,26 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
 
   return (
     <div className="overview">
-      <section className="hero">
-        <small>Your workspace</small>
-        <h1>{summary.name}</h1>
-        <div className="meta">
-          {summary.branch && <span>⎇ {summary.branch}</span>}
-          <span>{summary.changedCount} changed files</span>
-          <span>{agents.length} agents</span>
-          {!summary.hasClaudeMd && <span className="warn">no CLAUDE.md</span>}
-        </div>
-      </section>
+      {summary.chat ? (
+        <section className="hero">
+          <small>No project</small>
+          <h1>Just chat</h1>
+          <div className="meta">
+            <span>Ask Claude anything. Runs in agent-deck/.data/chat with your user-level agents, skills and settings.</span>
+          </div>
+        </section>
+      ) : (
+        <section className="hero">
+          <small>Your workspace</small>
+          <h1>{summary.name}</h1>
+          <div className="meta">
+            {summary.branch && <span>⎇ {summary.branch}</span>}
+            <span>{summary.changedCount} changed files</span>
+            <span>{agents.length} agents</span>
+            {!summary.hasClaudeMd && <span className="warn">no CLAUDE.md</span>}
+          </div>
+        </section>
+      )}
 
       <section>
         <div className="section-head">
@@ -242,9 +252,11 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
             Your agents <span className={`badge ${working ? "hot" : ""}`}>{working ? `${working} working` : "all idle"}</span>
             {yourTurn > 0 && <span className="badge turn">{yourTurn === 1 ? "1 needs you" : `${yourTurn} need you`}</span>}
           </h2>
-          <button className="ghost" onClick={onAddAgent}>
-            ＋ Add an agent
-          </button>
+          {!summary.chat && (
+            <button className="ghost" onClick={onAddAgent}>
+              ＋ Add an agent
+            </button>
+          )}
         </div>
         <div className="agent-grid">
           <AgentCard
@@ -276,7 +288,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
               onAsk={() => onAsk(a.name)}
             />
           ))}
-          {agents.length === 0 && (
+          {agents.length === 0 && !summary.chat && (
             <div className="card starter">
               <h3>No agents in this repo yet</h3>
               <p>Start with a small team: lead, dev, qa and designer. They're saved as editable files in .claude/agents.</p>
