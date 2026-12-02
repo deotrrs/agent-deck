@@ -77,6 +77,46 @@ export function UsageMeter({ t }: { t: Pick<TaskSummary, "tokens" | "context" | 
   );
 }
 
+// Claude Code keeps the prompt cache for an hour (5 minutes on API-key accounts). After that, the next message
+// writes the whole conversation to the cache again, which costs about twice as much as sending it uncached.
+const CACHE_TTL_MS = 60 * 60_000;
+const COLD_WARN_TOKENS = 50_000;
+
+const ago = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  return m < 120 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`;
+};
+
+/**
+ * Shown above the reply box when a big conversation has been idle longer than the cache lasts: the next message
+ * pays to cache all of it again. Work that doesn't need the history (a commit, a new question) is cheaper in a new chat.
+ */
+export function ColdCacheNote({ task, onNewChat }: { task: TaskDetail; onNewChat?: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (task.status === "running" || !task.context || task.context < COLD_WARN_TOKENS) return null;
+  const last = Math.max(task.startedAt, task.endedAt ?? 0, task.events.at(-1)?.t ?? 0);
+  const idle = now - last;
+  if (idle < CACHE_TTL_MS) return null;
+  return (
+    <div className="cold-note" role="note">
+      <span>
+        This chat is <b>{fmtTokens(task.context)} tokens</b> and was last active {ago(idle)} ago. Its cache has expired, so your
+        next message sends all of it again at a higher cost. For something that doesn&apos;t need this history, like a commit,
+        start a new {onNewChat ? "chat" : "task"}.
+      </span>
+      {onNewChat && (
+        <button className="ghost small" onClick={onNewChat}>
+          New chat
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** A task's summary and events, kept live over SSE. */
 export function useTaskStream(id: string | null) {
   const [task, setTask] = useState<TaskDetail | null>(null);

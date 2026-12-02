@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, duration, money } from "./api";
-import { ApprovalCard, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream, who } from "./SessionParts";
+import { ApprovalCard, ColdCacheNote, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream, who } from "./SessionParts";
 import { EFFORTS, type Effort, type ModelChoice, type PermissionMode, type TaskSummary } from "@/lib/types";
 
 interface Props {
@@ -142,6 +142,7 @@ function TaskPane({
           ))}
         </div>
       )}
+      {task.status !== "running" && (task.sessionId || task.session) && <ColdCacheNote task={task} />}
       {task.status !== "running" && (task.sessionId || task.session) && (
         <ReplyBox
           placeholder={placeholder}

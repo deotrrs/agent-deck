@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { api, money, q, timeAgo } from "./api";
-import { ApprovalCard, EventImages, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream } from "./SessionParts";
+import { ApprovalCard, ColdCacheNote, EventImages, EventLog, ReplyBox, UsageMeter, statusOf, useTaskStream } from "./SessionParts";
 import type { AgentDef, Effort, ModelChoice, PastSession, PermissionMode, TaskDetail, TaskEvent, TaskSummary } from "@/lib/types";
 
 interface Props {
@@ -438,6 +438,7 @@ function Conversation({
           ))}
         </div>
       )}
+      {!running && <ColdCacheNote task={task} onNewChat={() => onSelect(agent, null)} />}
       {!running && (
         <ReplyBox
           label={label}

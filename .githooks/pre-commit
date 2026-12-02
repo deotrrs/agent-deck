@@ -1,0 +1,5 @@
+#!/bin/sh
+# Type-check before every commit. Skip once with: git commit --no-verify
+set -e
+echo "pre-commit: npm run typecheck"
+npm run --silent typecheck

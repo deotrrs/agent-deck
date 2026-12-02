@@ -405,6 +405,12 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
 .reply-keys { color: var(--dim); font-size: 12px; }
 .reply-bar button.primary.small { padding: 9px 22px; font-size: 15px; }
 
+/* A big chat idle past the cache's lifetime: the next message re-caches all of it. */
+.cold-note { display: flex; align-items: center; gap: 12px; margin: 0 20px 10px; padding: 10px 14px; border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 12px; background: rgba(251, 191, 36, 0.08); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.cold-note b { color: var(--warn); font-weight: 600; }
+.cold-note span { flex: 1; min-width: 0; }
+.cold-note button { flex-shrink: 0; }
+
 /* Token use: context fill (bar) and the session's total. */
 .usage { display: inline-flex; align-items: center; gap: 12px; font-family: var(--mono); font-size: 12px; color: var(--muted); cursor: help; }
 .usage-ctx { display: inline-flex; align-items: center; gap: 7px; }
