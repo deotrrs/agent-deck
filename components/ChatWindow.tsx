@@ -26,6 +26,7 @@ interface Props {
   tasks: TaskSummary[]; // this repo's tasks
   agent: string | null; // who you're talking to: an agent, or null for the main session
   taskId: string | null; // the open session, or null for a new chat
+  pastId?: string; // open on a Claude Code conversation from the repo's history (from the Tree page)
   onSelect: (agent: string | null, taskId: string | null) => void;
   onStarted: (t: TaskSummary) => void;
   onRemoved: (id: string) => void;
@@ -570,7 +571,7 @@ function PastConversation({
 
 /* ---------- the window ---------- */
 
-export default function ChatWindow({ repo, agents, tasks: polled, agent, taskId, onSelect, onStarted, onRemoved, onOpenInConsole, onClose }: Props) {
+export default function ChatWindow({ repo, agents, tasks: polled, agent, taskId, pastId: openPast, onSelect, onStarted, onRemoved, onOpenInConsole, onClose }: Props) {
   const [err, setErr] = useState<string | null>(null);
   // The open session's status straight from its stream, laid over the polled list.
   const [live, setLive] = useState<TaskSummary | null>(null);
@@ -581,8 +582,14 @@ export default function ChatWindow({ repo, agents, tasks: polled, agent, taskId,
   // Claude Code's own past conversations in this repo, and the one being read (if any).
   const [history, setHistory] = useState<PastSession[] | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
-  const [pastId, setPastId] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(() => readLS(LS_HISTORY_OPEN) === "1");
+  const [pastId, setPastId] = useState<string | null>(openPast ?? null);
+  // Opened on a past conversation: show the history section so you can see where it sits.
+  const [historyOpen, setHistoryOpen] = useState(() => !!openPast || readLS(LS_HISTORY_OPEN) === "1");
+  useEffect(() => {
+    if (!openPast) return;
+    setPastId(openPast);
+    setHistoryOpen(true);
+  }, [openPast]);
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [groupAll, setGroupAll] = useState<Record<string, boolean>>({});
   useEffect(() => {

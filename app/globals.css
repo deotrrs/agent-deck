@@ -650,3 +650,41 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
   .chat-side { width: auto; max-height: 32vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .work, .task-card { margin-left: 0; }
 }
+
+/* ---------- tree (projects → agents → sessions) ---------- */
+.tree-page { margin-top: 8px; }
+.tree-toggle { display: flex; align-items: center; gap: 8px; width: max-content; flex-shrink: 0; white-space: nowrap; color: var(--muted); font-size: 14px; cursor: pointer; }
+.tree-group { padding: 14px 18px 16px; margin-bottom: 16px; }
+.tree-root { display: flex; align-items: center; gap: 12px; padding: 2px 4px 10px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.tree-root b { text-transform: uppercase; letter-spacing: 0.05em; font-size: 13px; }
+.tree-root small { color: var(--dim); font-size: 12px; min-width: 0; }
+.tree-root .acc-count { flex-shrink: 0; }
+.tree-note { display: block; padding: 6px 10px; margin: 0; font-size: 13px; color: var(--dim); }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { padding-left: 22px; }
+.tree ul > li { position: relative; padding-left: 18px; }
+/* Guide lines: a vertical line down the left, an elbow into each child, cut short on the last one. */
+.tree ul > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--line-2); }
+.tree ul > li:last-child::before { bottom: auto; height: 19px; }
+.tree ul > li::after { content: ""; position: absolute; left: 0; top: 19px; width: 14px; border-top: 1px solid var(--line-2); }
+.tree-project { display: flex; align-items: center; gap: 8px; }
+.tree-project > .ghost { flex-shrink: 0; opacity: 0; transition: opacity 0.15s; }
+.tree-project:hover > .ghost, .tree-project > .ghost:focus-visible { opacity: 1; }
+.tree-node {
+  width: 100%; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left;
+  border: 0; background: none; border-radius: 10px; padding: 6px 10px; color: var(--muted);
+}
+.tree-node:hover { background: rgba(167, 139, 250, 0.08); color: var(--text); }
+.tree-node b { color: var(--text); font-weight: 600; min-width: 0; }
+.tree-node small { color: var(--dim); font-size: 12px; flex-shrink: 0; }
+.tree-node.project { padding: 8px 10px; flex: 1; }
+.tree-node.project .repo-dot { width: 28px; height: 28px; font-size: 13px; flex-shrink: 0; }
+.tree-node.project b { font-size: 15.5px; }
+.tree-node.project .status { margin-left: auto; flex-shrink: 0; }
+.is-current > .tree-project .tree-node.project b { color: var(--accent); }
+.tree-node.agent .avatar { border-radius: 8px; }
+.tree-node.agent .acc-count { margin-left: 0; }
+.tree-node.leaf { font-size: 13.5px; padding: 5px 10px; }
+.tree-node.leaf .clamp1 { flex: 1; min-width: 0; color: var(--text); }
+.tree-node.leaf.past .clamp1 { color: var(--muted); }
+.tree-node.leaf.more { color: var(--accent); font-weight: 600; }

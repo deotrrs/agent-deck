@@ -11,9 +11,10 @@ import AnalyticsView from "@/components/AnalyticsView";
 import Console from "@/components/Console";
 import ChatWindow from "@/components/ChatWindow";
 import RepoMenu from "@/components/RepoMenu";
+import TreeView from "@/components/TreeView";
 import { CHAT_REPO, type RepoInfo, type RepoSummary, type RootInfo, type TaskSummary } from "@/lib/types";
 
-type Tab = "overview" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
+type Tab = "overview" | "tree" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
 
 const LS_REPO = "agent-deck:repo";
 
@@ -42,8 +43,9 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [openTasks, setOpenTasks] = useState<string[]>([]);
   const [activeTask, setActiveTask] = useState<string | null>(null);
-  // The chat window: who you're talking to and which session (null = a new chat).
-  const [chat, setChat] = useState<{ agent: string | null; taskId: string | null } | null>(null);
+  // The chat window: the repo it belongs to, who you're talking to and which session (null = a new chat).
+  // pastId opens a Claude Code conversation from the repo's history instead.
+  const [chat, setChat] = useState<{ repo: string; agent: string | null; taskId: string | null; pastId?: string } | null>(null);
   const [editAgent, setEditAgent] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ text: string; agent: string | null; n: number } | null>(null);
 
@@ -120,7 +122,7 @@ export default function Home() {
   // By default sessions open in the chat window and one-off tasks in the console.
   const openTask = (id: string) => {
     const t = tasks.find((x) => x.id === id);
-    if (t?.session) setChat({ agent: t.agent, taskId: id });
+    if (t?.session) setChat({ repo: t.repo, agent: t.agent, taskId: id });
     else showInConsole(id);
   };
   const closeTask = (id: string) => {
@@ -136,7 +138,8 @@ export default function Home() {
   const openInChat = (t: TaskSummary) => {
     upsertTask(t);
     closeTask(t.id);
-    setChat({ agent: t.agent, taskId: t.id });
+    setRepo(t.repo); // the console can hold tasks from any repo
+    setChat({ repo: t.repo, agent: t.agent, taskId: t.id });
   };
 
   // A task started or continued from the New task box or the console stays in the console.
@@ -146,9 +149,13 @@ export default function Home() {
   };
 
   // Ask: open the agent's chat on its newest open session, or on a new chat.
-  const ask = (agent: string | null) => {
-    const live = repoTasks.find((t) => t.session && t.agent === agent && (t.status === "waiting" || t.status === "running"));
-    setChat({ agent, taskId: live?.id ?? null });
+  const ask = (agent: string | null, inRepo = repo) => {
+    if (!inRepo) return;
+    const live = tasks.find(
+      (t) => t.repo === inRepo && t.session && t.agent === agent && (t.status === "waiting" || t.status === "running"),
+    );
+    setRepo(inRepo);
+    setChat({ repo: inRepo, agent, taskId: live?.id ?? null });
   };
 
   const onRemoved = (id: string) => {
@@ -156,8 +163,9 @@ export default function Home() {
     closeTask(id);
   };
 
-  // A chat belongs to the repo it was opened in.
-  useEffect(() => setChat(null), [repo]);
+  // A chat belongs to the repo it was opened in: picking another repo closes it. The Tree page switches the repo
+  // and opens a chat in the same click, so a chat for the new repo stays.
+  useEffect(() => setChat((c) => (c && c.repo !== repo ? null : c)), [repo]);
   // Leave a tab that Just chat doesn't have.
   useEffect(() => {
     if (chatOnly && (tab === "agents" || tab === "instructions" || tab === "changes")) setTab("overview");
@@ -166,6 +174,7 @@ export default function Home() {
   // Just chat has no project files: no agents to edit, no CLAUDE.md, no git changes.
   const allTabs: { id: Tab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
+    { id: "tree", label: "Tree" },
     { id: "analytics", label: "Analytics" },
     { id: "agents", label: "Agents", count: summary?.agents.length },
     { id: "commands", label: "Commands", count: summary?.commands.length },
@@ -173,7 +182,7 @@ export default function Home() {
     { id: "instructions", label: "Instructions" },
     { id: "changes", label: "Changes", count: summary?.changedCount },
   ];
-  const tabs = chatOnly ? allTabs.filter((t) => t.id === "overview" || t.id === "analytics" || t.id === "commands" || t.id === "skills") : allTabs;
+  const tabs = chatOnly ? allTabs.filter((t) => t.id === "overview" || t.id === "tree" || t.id === "analytics" || t.id === "commands" || t.id === "skills") : allTabs;
 
   return (
     <div className={`shell ${openTasks.length ? "with-console" : ""}`}>
@@ -220,7 +229,27 @@ export default function Home() {
             </p>
           </div>
         )}
-        {repo && summary && (
+        {/* The Tree covers every repo, so it doesn't wait for the selected repo's summary. */}
+        {tab === "tree" && (
+          <TreeView
+            tasks={tasks}
+            currentRepo={repo}
+            onOpenProject={(id) => {
+              setRepo(id);
+              setTab("overview");
+            }}
+            onOpenAgent={(id, agent) => ask(agent, id)}
+            onOpenTask={(t) => {
+              setRepo(t.repo);
+              openTask(t.id);
+            }}
+            onOpenPast={(id, sessionId, agent) => {
+              setRepo(id);
+              setChat({ repo: id, agent, taskId: null, pastId: sessionId });
+            }}
+          />
+        )}
+        {repo && summary && tab !== "tree" && (
           <>
             {tab === "overview" && (
               <Overview
@@ -234,7 +263,7 @@ export default function Home() {
                 onAsk={ask}
                 onChatStarted={(t) => {
                   upsertTask(t);
-                  setChat({ agent: t.agent, taskId: t.id });
+                  setChat({ repo: t.repo, agent: t.agent, taskId: t.id });
                 }}
                 onAddAgent={() => {
                   setEditAgent("__new__");
@@ -270,7 +299,7 @@ export default function Home() {
             {tab === "analytics" && <AnalyticsView tasks={repoTasks} allTasks={tasks} repo={repo} onOpenTask={openTask} />}
           </>
         )}
-        {repo && !summary && !error && <div className="loading">Loading {repo}…</div>}
+        {repo && !summary && !error && tab !== "tree" && <div className="loading">Loading {repo}…</div>}
       </main>
 
       {openTasks.length > 0 && (
@@ -286,14 +315,16 @@ export default function Home() {
         />
       )}
 
-      {chat && repo && summary && (
+      {/* Only once the summary is for the chat's repo, so one repo's agents are never shown with another's chats. */}
+      {chat && chat.repo === repo && summary?.id === repo && (
         <ChatWindow
-          repo={repo}
+          repo={chat.repo}
           agents={summary.agents}
           tasks={repoTasks}
           agent={chat.agent}
           taskId={chat.taskId}
-          onSelect={(agent, taskId) => setChat({ agent, taskId })}
+          pastId={chat.pastId}
+          onSelect={(agent, taskId) => setChat((c) => c && { repo: c.repo, agent, taskId })}
           onStarted={upsertTask}
           onRemoved={onRemoved}
           onOpenInConsole={openInConsole}

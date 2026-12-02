@@ -148,6 +148,15 @@ function summarize(file: string, id: string, mtime: number): PastSession | null 
 const g = globalThis as unknown as { __agentDeckHistory?: Map<string, { key: string; session: PastSession | null }> };
 const cache = (g.__agentDeckHistory ??= new Map());
 
+/** Whether the repo has any Claude Code transcripts. Only lists the folder, so it's cheap enough for every repo. */
+export function hasPastSessions(repoPath: string) {
+  try {
+    return fs.readdirSync(projectDir(repoPath)).some((n) => n.endsWith(".jsonl") && SESSION_ID.test(n.slice(0, -6)));
+  } catch {
+    return false;
+  }
+}
+
 /** The repo's past Claude Code conversations, newest first. */
 export function listPastSessions(repoPath: string): PastSession[] {
   const dir = projectDir(repoPath);

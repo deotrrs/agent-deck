@@ -210,6 +210,18 @@ export interface PastSession {
   prompts: number; // messages you sent
 }
 
+/** An agent as the Tree page shows it. */
+export type TreeAgent = Pick<AgentDef, "name" | "description" | "color">;
+
+/** A project on the Tree page. Its sessions come from the task list and GET /api/history when it's expanded. */
+export interface TreeProject {
+  id: string; // repo id, or CHAT_REPO
+  name: string;
+  root: string; // label of its projects folder; "" for Just chat
+  agents: TreeAgent[]; // the repo's own agents (.claude/agents); user-level ones show only where they have sessions
+  hasHistory: boolean; // has Claude Code transcripts in ~/.claude/projects
+}
+
 /** Tokens a task or session used, summed over every request to Claude (subagents included). */
 export interface TokenTotals {
   input: number; // new, uncached input
