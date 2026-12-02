@@ -198,7 +198,8 @@ export async function readCommands(repoPath: string): Promise<CommandDef[]> {
 async function readSkillsFrom(dir: string, scope: Scope): Promise<SkillDef[]> {
   const out: SkillDef[] = [];
   for (const e of await readDirSafe(dir)) {
-    if (!e.isDirectory()) continue;
+    // A skill folder can be a symlink to one kept outside the repo; Claude Code follows those too.
+    if (!e.isDirectory() && !(e.isSymbolicLink() && (await fs.stat(path.join(dir, e.name)).catch(() => null))?.isDirectory())) continue;
     const src = await readSafe(path.join(dir, e.name, "SKILL.md"));
     if (src == null) continue;
     const { data, body } = parseFrontmatter(src);
