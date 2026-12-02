@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ChangedFile } from "./types";
+import { HttpError } from "./config";
+import type { AgentGit, ChangedFile } from "./types";
 
 function git(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -79,4 +80,72 @@ export async function fileDiff(repoPath: string, file: string): Promise<string> 
     r = await git(repoPath, ["diff", "--no-index", "--", "/dev/null", file]);
   }
   return r.stdout;
+}
+
+/* ---------------- agents in git ---------------- */
+
+const agentPath = (name: string) => `.claude/agents/${name}.md`;
+// The line we write to .git/info/exclude. The trailing * also covers <name>.md.bak left by a rename.
+const excludeLine = (name: string) => `/${agentPath(name)}*`;
+const isOurLine = (line: string, name: string) =>
+  [agentPath(name), `/${agentPath(name)}`, `${agentPath(name)}*`, excludeLine(name)].includes(line.trim());
+
+/**
+ * Where each project agent stands with git: "tracked" (committed or staged), "local" (kept out through
+ * .git/info/exclude, this machine only), "ignored" (by a .gitignore, which we don't edit) or "new"
+ * (untracked, would show up in Changes). Empty when the folder isn't a git repo.
+ */
+export async function agentGitStatus(repoPath: string, names: string[]): Promise<Record<string, AgentGit>> {
+  const out: Record<string, AgentGit> = {};
+  if (!names.length || !isGitRepo(repoPath)) return out;
+  const files = names.map(agentPath);
+  const tracked = await git(repoPath, ["ls-files", "--", ...files]);
+  if (tracked.code !== 0) return out;
+  const isTracked = new Set(tracked.stdout.split("\n").filter(Boolean));
+  // Exit code 1 just means nothing is ignored.
+  const ign = await git(repoPath, ["check-ignore", "-v", "--no-index", "--", ...files.filter((f) => !isTracked.has(f))]);
+  const ignored = new Map<string, string>();
+  for (const line of ign.stdout.split("\n")) {
+    const [src, file] = line.split("\t");
+    if (file) ignored.set(file.replace(/^"|"$/g, ""), src.split(":")[0]);
+  }
+  for (const [i, name] of names.entries()) {
+    const f = files[i];
+    const src = ignored.get(f);
+    out[name] = isTracked.has(f) ? "tracked" : src == null ? "new" : /(^|\/)info\/exclude$/.test(src) ? "local" : "ignored";
+  }
+  return out;
+}
+
+async function excludeFile(repoPath: string) {
+  const r = await git(repoPath, ["rev-parse", "--git-path", "info/exclude"]);
+  if (r.code !== 0) throw new HttpError(400, "Not a git repository");
+  return path.resolve(repoPath, r.stdout.trim());
+}
+
+/**
+ * Keeps an agent file out of git on this machine only (local: true), or lets git see it again. Only
+ * .git/info/exclude is changed, never the repo's .gitignore, and a committed agent is left alone.
+ */
+export async function setAgentLocal(repoPath: string, name: string, local: boolean): Promise<AgentGit> {
+  if (!isGitRepo(repoPath)) throw new HttpError(400, "This project isn't a git repo");
+  const status = (await agentGitStatus(repoPath, [name]))[name];
+  if (status === "tracked")
+    throw new HttpError(409, `${agentPath(name)} is already in git. To keep it local, remove it from git first (git rm --cached).`);
+  if (status === "ignored") {
+    if (local) return status;
+    throw new HttpError(409, `${agentPath(name)} is ignored by the repo's .gitignore`);
+  }
+  if ((status === "local") === local) return status;
+  const file = await excludeFile(repoPath);
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const lines = text.split("\n");
+  if (text.endsWith("\n")) lines.pop();
+  const next = local ? [...lines, excludeLine(name)] : lines.filter((l) => !isOurLine(l, name));
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, next.join("\n") + "\n", "utf8");
+  const after = (await agentGitStatus(repoPath, [name]))[name];
+  if (!local && after === "local")
+    throw new HttpError(409, `${agentPath(name)} is still excluded by another line in .git/info/exclude`);
+  return after;
 }

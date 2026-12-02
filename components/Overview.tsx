@@ -128,6 +128,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
   const yourTurn = tasks.filter((t) => t.status === "waiting" || t.approvals?.length).length;
   const [prompt, setPrompt] = useState("");
   const [agent, setAgent] = useState<string | null>(null);
+  const [starterLocal, setStarterLocal] = useState(false);
   const [mode, setMode] = useState<PermissionMode>("acceptEdits");
   const [model, setModel] = useState<ModelChoice | "">("");
   const [effort, setEffort] = useState<Effort | "">("");
@@ -203,7 +204,11 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
 
   const addStarter = async () => {
     try {
-      await api("/api/agents", { method: "POST", body: JSON.stringify({ repo, starter: true }) });
+      const r = await api<{ created: string[]; gitError?: string }>("/api/agents", {
+        method: "POST",
+        body: JSON.stringify({ repo, starter: true, local: summary.branch != null && starterLocal }),
+      });
+      if (r.gitError) setErr(`Team added, but ${r.gitError}`);
       onChanged();
     } catch (e) {
       setErr((e as Error).message);
@@ -292,6 +297,14 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
             <div className="card starter">
               <h3>No agents in this repo yet</h3>
               <p>Start with a small team: lead, dev, qa and designer. They're saved as editable files in .claude/agents.</p>
+              {summary.branch != null && (
+                <label className="check-row">
+                  <input type="checkbox" checked={starterLocal} onChange={(e) => setStarterLocal(e.target.checked)} />
+                  <span>
+                    Keep out of git <em>Only on this machine: added to .git/info/exclude</em>
+                  </span>
+                </label>
+              )}
               <button className="primary" onClick={addStarter}>
                 Add starter team
               </button>

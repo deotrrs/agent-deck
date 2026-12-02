@@ -278,6 +278,7 @@ export default function Home() {
                 agents={summary.agents}
                 tasks={repoTasks}
                 initial={editAgent}
+                hasGit={summary.branch != null}
                 onSaved={() => {
                   setEditAgent(null);
                   refreshSummary();

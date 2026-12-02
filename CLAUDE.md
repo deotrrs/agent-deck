@@ -64,6 +64,7 @@ lib/types.ts               types shared by the API and the UI
 - Agent names must match `AGENT_NAME` (lowercase, digits, dashes) before touching the filesystem.
 - `fileDiff()` rejects `..` and absolute paths.
 - Never delete user files. Renamed agents are moved to `<name>.md.bak`.
+- "Keep out of git" on an agent (`setAgentLocal()` in `lib/git.ts`) only adds or removes the line `/.claude/agents/<name>.md*` in `.git/info/exclude` (the `*` also hides the `.bak` from a rename). It never edits the repo's `.gitignore` and never untracks a committed agent; those are refused with a note. "Add starter team" has the same option for the agents it creates. `GET /api/repo` reports each project agent's `git` state: `tracked`, `local`, `ignored` or `new`.
 - Run git and the CLI with `execFile`/`spawn` and argument arrays, never through a shell string.
 - Keep the dev and start scripts bound to `127.0.0.1`.
 

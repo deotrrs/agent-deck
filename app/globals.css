@@ -296,6 +296,12 @@ textarea { resize: vertical; line-height: 1.5; }
 .editor-head small { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 .form { display: flex; flex-direction: column; gap: 14px; }
 .form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13.5px; }
+/* A checkbox with a label and a note under it (agent editor, starter team). */
+.check-row, .form label.check-row { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; width: 100%; font-weight: 600; font-size: 13.5px; cursor: pointer; }
+.check-row input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 2px 0 0; padding: 0; border-radius: 4px; accent-color: var(--accent); cursor: inherit; }
+.check-row span { flex: 1; min-width: 0; }
+.check-row em, .form .check-row em { display: block; margin: 2px 0 0; font-style: normal; font-weight: 400; color: var(--dim); }
+.check-row:has(input:disabled) { cursor: default; opacity: 0.75; }
 .form em { font-style: normal; font-weight: 400; color: var(--dim); margin-left: 6px; }
 .row3 { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 12px; }
 .editor-foot { display: flex; align-items: center; gap: 12px; }

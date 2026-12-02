@@ -5,7 +5,9 @@ import Avatar from "./Avatar";
 import Picker, { type PickerOption } from "./Picker";
 import { api } from "./api";
 import { modelLabel, useModels } from "./useModels";
-import type { AgentDef, TaskSummary } from "@/lib/types";
+import type { AgentDef, AgentGit, TaskSummary } from "@/lib/types";
+
+const GIT_LABEL: Record<AgentGit, string> = { tracked: "in git", local: "local only", ignored: "gitignored", new: "not committed" };
 
 const EMPTY = { name: "", description: "", model: "inherit", tools: "", color: "", prompt: "" };
 const COLORS = ["", "purple", "blue", "cyan", "green", "yellow", "orange", "red", "pink"];
@@ -16,7 +18,9 @@ export default function AgentsView({
   tasks,
   initial,
   onSaved,
+  hasGit,
 }: {
+  hasGit: boolean;
   repo: string;
   agents: AgentDef[];
   tasks: TaskSummary[];
@@ -27,6 +31,9 @@ export default function AgentsView({
   const [form, setForm] = useState(EMPTY);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const current = agents.find((a) => a.name === sel);
+  // Keep the agent file out of git (.git/info/exclude). New agents in a git repo show the choice too.
+  const isGit = hasGit;
+  const [local, setLocal] = useState(false);
 
   useEffect(() => {
     if (initial) setSel(initial);
@@ -34,6 +41,7 @@ export default function AgentsView({
 
   useEffect(() => {
     setMsg(null);
+    setLocal(current?.git === "local" || current?.git === "ignored");
     if (sel === "__new__" || !current) setForm(EMPTY);
     else
       setForm({
@@ -47,17 +55,25 @@ export default function AgentsView({
   }, [sel, current]);
 
   const readOnly = current?.scope === "user";
+  // Committed agents and ones a .gitignore already covers can't be switched here.
+  const gitChoice = isGit && !readOnly && (!current || current.git === "new" || current.git === "local");
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const save = async () => {
     setMsg(null);
     try {
-      const r = await api<{ name: string }>("/api/agents", {
+      const r = await api<{ name: string; git?: AgentGit; gitError?: string }>("/api/agents", {
         method: "POST",
-        body: JSON.stringify({ repo, ...form, previousName: current?.scope === "project" ? current.name : undefined }),
+        body: JSON.stringify({
+          repo,
+          ...form,
+          previousName: current?.scope === "project" ? current.name : undefined,
+          local: gitChoice ? local : undefined,
+        }),
       });
-      setMsg({ ok: true, text: `Saved .claude/agents/${r.name}.md` });
+      if (r.gitError) setMsg({ ok: false, text: `Saved .claude/agents/${r.name}.md, but ${r.gitError}` });
+      else setMsg({ ok: true, text: `Saved .claude/agents/${r.name}.md${r.git === "local" ? " (only on this machine)" : ""}` });
       setSel(r.name);
       onSaved();
     } catch (e) {
@@ -92,7 +108,7 @@ export default function AgentsView({
             <div>
               <strong>{a.name}</strong>
               <small>
-                {a.scope === "user" ? "user · " : ""}
+                {a.scope === "user" ? "user · " : a.git === "local" ? "local · " : ""}
                 {modelLabel(models, a.model)} · {runs(a.name)} runs
               </small>
             </div>
@@ -149,6 +165,14 @@ export default function AgentsView({
             System prompt
             <textarea rows={12} className="mono" value={form.prompt} onChange={set("prompt")} disabled={readOnly} placeholder="You are…" />
           </label>
+          {isGit && !readOnly && (
+            <label className="check-row">
+              <input type="checkbox" checked={local} disabled={!gitChoice} onChange={(e) => setLocal(e.target.checked)} />
+              <span>
+                Keep out of git <em>{gitNote(current?.git)}</em>
+              </span>
+            </label>
+          )}
         </div>
         <div className="editor-foot">
           {msg && <span className={msg.ok ? "ok" : "error"}>{msg.text}</span>}
@@ -162,4 +186,10 @@ export default function AgentsView({
       </section>
     </div>
   );
+}
+
+function gitNote(git: AgentGit | undefined) {
+  if (git === "tracked") return "Already committed. Remove it from git (git rm --cached) to keep it local.";
+  if (git === "ignored") return "The repo's .gitignore already leaves it out.";
+  return "Only on this machine: added to .git/info/exclude, never to .gitignore" + (git ? ` · now ${GIT_LABEL[git]}` : "");
 }

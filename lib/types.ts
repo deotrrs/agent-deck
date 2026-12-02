@@ -11,7 +11,11 @@ export interface AgentDef {
   prompt: string;
   scope: Scope;
   file: string; // path relative to the repo (project) or ~/.claude (user)
+  git?: AgentGit; // project agents in a git repo only
 }
+
+/** tracked: in git. local: kept out via .git/info/exclude (this machine only). ignored: by .gitignore. new: untracked. */
+export type AgentGit = "tracked" | "local" | "ignored" | "new";
 
 export interface CommandDef {
   name: string;

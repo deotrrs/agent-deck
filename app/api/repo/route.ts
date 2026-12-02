@@ -1,7 +1,7 @@
 import { readAgents, readClaudeMd, readCommands, readSkills } from "@/lib/claudefs";
 import { handle, json, parseRepoId, resolveRepo } from "@/lib/config";
 import { CHAT_REPO } from "@/lib/types";
-import { changedFiles, currentBranch } from "@/lib/git";
+import { agentGitStatus, changedFiles, currentBranch } from "@/lib/git";
 import type { RepoSummary } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +19,10 @@ export function GET(req: Request) {
       readClaudeMd(repoPath),
     ]);
     const chat = name === CHAT_REPO;
+    if (!chat) {
+      const git = await agentGitStatus(repoPath, agents.filter((a) => a.scope === "project").map((a) => a.name));
+      for (const a of agents) if (a.scope === "project") a.git = git[a.name];
+    }
     const summary: RepoSummary = {
       id: name!,
       name: chat ? "Just chat" : parseRepoId(name!)!.name,
