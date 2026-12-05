@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
+import { Markdown } from "./Markdown";
 import { api, money, q, timeAgo } from "./api";
 import {
   ApprovalCard,
@@ -153,7 +154,7 @@ function Bubble({ item, taskId, agents }: { item: Extract<Item, { type: "msg" }>
           {item.to !== undefined && <span>to {nameOf(item.to)}</span>}
           <time>{clock(item.ev.t)}</time>
         </div>
-        <div className="bubble-text">{item.ev.text}</div>
+        <Markdown className="bubble-text" text={item.ev.text} />
         <EventImages taskId={taskId} images={item.ev.images} />
       </div>
     </div>
