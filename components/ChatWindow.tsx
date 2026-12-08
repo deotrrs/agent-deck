@@ -268,7 +268,7 @@ function Thread({ items, taskId, speaker, running, agents }: { items: Item[]; ta
             return (
               <div key={i} className="chat-row mine">
                 <div className="bubble">
-                  <div className="bubble-text">{it.ev.text}</div>
+                  <Markdown className="bubble-text" text={it.ev.text} />
                   <EventImages taskId={taskId} images={it.ev.images} />
                   <time>{clock(it.ev.t)}</time>
                 </div>

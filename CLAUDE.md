@@ -34,7 +34,8 @@ app/api/*/route.ts         API routes, all Node runtime and force-dynamic
 components/                one component per tab, plus Console.tsx (one-off tasks), ChatWindow.tsx (sessions),
                            SessionParts.tsx (SSE hook, reply box, approval card, event log), Picker.tsx (the
                            mode/model/effort menus in the reply box), RepoMenu.tsx (top-bar repo picker with
-                           search, Clone a repo and New folder), TreeView.tsx (Tree tab: every project → agents →
+                           search, Clone a repo and New folder), listKeys.ts (list typing in the reply and New task boxes: a new line
+                           continues a `- `/`1. ` list, Tab/Shift+Tab nests it), TreeView.tsx (Tree tab: every project → agents →
                            sessions) and Avatar.tsx
 lib/config.ts              PROJECT_ROOTS (from .env), repo ids, CLAUDE_BIN, resolveRepo(), handle()/json()
 lib/claudefs.ts            reads and writes agents, commands, skills and CLAUDE.md

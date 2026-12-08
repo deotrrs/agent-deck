@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
+import { continueList, indentList } from "./listKeys";
 import RunPicks from "./RunPicks";
 import { modelLabel, useModels } from "./useModels";
 import { api, timeAgo } from "./api";
@@ -335,7 +336,10 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
               onPaste={attach.onPaste}
               placeholder={`Describe what you want built or changed in this repository… Paste or drop images here.\nStart with ${agents[0] ? `@${agents[0].name}` : "@claude"} to chat with an agent instead.`}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+                else if (e.key === "Enter" && !e.shiftKey && continueList(e.currentTarget)) e.preventDefault();
+                else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey && indentList(e.currentTarget, e.shiftKey)) e.preventDefault();
               }}
               rows={4}
             />

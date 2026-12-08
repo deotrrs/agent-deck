@@ -737,3 +737,14 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
 .md table { border-collapse: collapse; font-size: 13.5px; }
 .md th, .md td { border: 1px solid var(--line-2); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md th { background: rgba(167, 139, 250, 0.1); font-weight: 700; }
+/* Your own messages sit on purple: lighten the muted parts so they stay readable. */
+.chat-row.mine .md h1, .chat-row.mine .md h2, .chat-row.mine .md h3, .chat-row.mine .md h4, .chat-row.mine .md h5 { color: #fff; }
+.chat-row.mine .md h6, .chat-row.mine .md del, .chat-row.mine .md blockquote { color: rgba(255, 255, 255, 0.78); }
+.chat-row.mine .md li::marker { color: rgba(255, 255, 255, 0.75); }
+.chat-row.mine .md blockquote, .chat-row.mine .md hr { border-color: rgba(255, 255, 255, 0.4); }
+.chat-row.mine .md a, .chat-row.mine .md .md-path { color: #fff; }
+.chat-row.mine .md :not(pre) > code { background: rgba(0, 0, 0, 0.22); }
+.chat-row.mine .md .md-check { border-color: rgba(255, 255, 255, 0.6); }
+.chat-row.mine .md .md-check.on { background: #fff; border-color: #fff; color: #7c4ddb; }
+.chat-row.mine .md th, .chat-row.mine .md td { border-color: rgba(255, 255, 255, 0.35); }
+.chat-row.mine .md th { background: rgba(255, 255, 255, 0.12); }

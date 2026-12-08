@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
+import { continueList, indentList } from "./listKeys";
 import RunPicks from "./RunPicks";
 import { modelLabel, useModels } from "./useModels";
 import {
@@ -403,11 +404,13 @@ export function ReplyBox({
             onPaste={attach.onPaste}
             placeholder={attach.dragging ? "Drop images to attach" : placeholder}
             onKeyDown={(e) => {
-              // Enter sends; Shift+Enter is a new line. Leave Enter alone while an IME is composing.
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // Enter sends; Shift+Enter is a new line (the next item inside a list). Leave keys alone while an IME is composing.
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 send();
-              }
+              } else if (e.key === "Enter" && continueList(e.currentTarget)) e.preventDefault();
+              else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey && indentList(e.currentTarget, e.shiftKey)) e.preventDefault();
             }}
           />
           <div className="reply-bar">
