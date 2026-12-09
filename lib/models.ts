@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { readCommands, readSkills } from "./claudefs";
 import { CLAUDE_BIN } from "./config";
-import { FALLBACK_MODELS, type Effort, type ModelInfo } from "./types";
+import { FALLBACK_MODELS, type Effort, type ModelInfo, type SlashCommand } from "./types";
 
 // The model list comes from the CLI itself: the `initialize` control request (what the Agent SDK sends) answers
 // with the same models, versions and notes as Claude Code's picker in VS Code. It sends no message, so it uses
 // no tokens. The answer depends on the account, the CLI version and the repo's settings, so it is cached per repo.
+// The same answer lists the slash commands (skills, custom commands, plugins' skills and built-ins) for the reply box.
 
 const TTL_MS = 10 * 60_000;
 const TIMEOUT_MS = 15_000;
@@ -13,6 +15,7 @@ const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 interface Entry {
   at: number;
   models: ModelInfo[];
+  commands: SlashCommand[] | null; // null: the CLI couldn't say, read them from the repo's files instead
   source: "cli" | "fallback";
 }
 
@@ -53,7 +56,28 @@ function toInfo(m: CliModel): ModelInfo | null {
   };
 }
 
-function askCli(cwd: string): Promise<ModelInfo[]> {
+interface CliCommand {
+  name?: string;
+  description?: string;
+  argumentHint?: string;
+  builtin?: boolean;
+}
+
+// Most built-in commands only work in the interactive terminal (/clear, /model, /config…). These also work in a
+// headless run, which is how Agent Deck runs Claude.
+const HEADLESS_BUILTINS = new Set(["compact", "context", "init", "security-review"]);
+
+function toCommand(c: CliCommand): SlashCommand | null {
+  if (!c.name || c.name.startsWith("_") || (c.builtin && !HEADLESS_BUILTINS.has(c.name))) return null;
+  return {
+    name: c.name,
+    description: (c.description ?? "").trim(),
+    argumentHint: c.argumentHint?.trim() || undefined,
+    builtin: c.builtin || undefined,
+  };
+}
+
+function askCli(cwd: string): Promise<{ models: ModelInfo[]; commands: SlashCommand[] }> {
   return new Promise((resolve, reject) => {
     const proc = spawn(CLAUDE_BIN, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], {
       cwd,
@@ -61,14 +85,14 @@ function askCli(cwd: string): Promise<ModelInfo[]> {
       stdio: ["pipe", "pipe", "ignore"],
     });
     let done = false;
-    const finish = (err: Error | null, models?: ModelInfo[]) => {
+    const finish = (err: Error | null, answer?: { models: ModelInfo[]; commands: SlashCommand[] }) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       proc.stdin?.end();
       setTimeout(() => proc.exitCode === null && proc.signalCode === null && proc.kill("SIGKILL"), 3000).unref?.();
       if (err) reject(err);
-      else resolve(models!);
+      else resolve(answer!);
     };
     const timer = setTimeout(() => finish(new Error("The CLI didn't list its models in time")), TIMEOUT_MS);
     proc.on("error", (err) => finish(err));
@@ -83,7 +107,7 @@ function askCli(cwd: string): Promise<ModelInfo[]> {
       while ((i = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, i);
         buf = buf.slice(i + 1);
-        let msg: { type?: string; response?: { subtype?: string; request_id?: string; error?: string; response?: { models?: CliModel[] } } };
+        let msg: { type?: string; response?: { subtype?: string; request_id?: string; error?: string; response?: { models?: CliModel[]; commands?: CliCommand[] } } };
         try {
           msg = JSON.parse(line);
         } catch {
@@ -97,7 +121,8 @@ function askCli(cwd: string): Promise<ModelInfo[]> {
           .map(toInfo)
           .filter((m): m is ModelInfo => !!m);
         if (!models.length) return finish(new Error("The CLI listed no models"));
-        finish(null, models);
+        const commands = (msg.response.response?.commands ?? []).map(toCommand).filter((c): c is SlashCommand => !!c);
+        finish(null, { models, commands });
       }
     });
     proc.stdin?.write(JSON.stringify({ type: "control_request", request_id: "agent-deck-models", request: { subtype: "initialize" } }) + "\n");
@@ -111,11 +136,11 @@ export async function listModels(cwd: string): Promise<Entry> {
   let p = pending.get(cwd);
   if (!p) {
     p = askCli(cwd)
-      .then((models): Entry => ({ at: Date.now(), models, source: "cli" }))
+      .then(({ models, commands }): Entry => ({ at: Date.now(), models, commands, source: "cli" }))
       .catch((err): Entry => {
         console.error("[agent-deck] could not list models:", (err as Error).message);
         // Retry sooner than a good answer would be kept.
-        return { at: Date.now() - TTL_MS + 60_000, models: FALLBACK_MODELS, source: "fallback" };
+        return { at: Date.now() - TTL_MS + 60_000, models: FALLBACK_MODELS, commands: null, source: "fallback" };
       })
       .then((entry) => {
         cache.set(cwd, entry);
@@ -125,6 +150,19 @@ export async function listModels(cwd: string): Promise<Entry> {
     pending.set(cwd, p);
   }
   return p;
+}
+
+/** The slash commands to suggest in a repo: the CLI's list, or the repo's own and your user-level commands and skills. */
+export async function listCommands(cwd: string): Promise<{ commands: SlashCommand[]; source: Entry["source"] }> {
+  const { commands: fromCli, source } = await listModels(cwd);
+  if (fromCli) return { commands: fromCli, source };
+  const [cmds, skills] = await Promise.all([readCommands(cwd), readSkills(cwd)]);
+  const names = new Set(skills.map((s) => s.name));
+  const commands: SlashCommand[] = [
+    ...skills.map((s) => ({ name: s.name, description: s.description })),
+    ...cmds.filter((c) => !names.has(c.name)).map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint })),
+  ];
+  return { commands, source };
 }
 
 /** Whether a model can be passed to the CLI in this repo: one it lists, or a built-in alias older tasks saved. */

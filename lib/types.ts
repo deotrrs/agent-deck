@@ -32,6 +32,14 @@ export interface SkillDef {
   scope: Scope;
 }
 
+/** A slash command the reply box suggests after "/": a skill, a custom command, a plugin's skill or a built-in. */
+export interface SlashCommand {
+  name: string; // without the slash, e.g. "smart-commit" or "postman:api-testing"
+  description: string;
+  argumentHint?: string; // e.g. "[ticket ids]"
+  builtin?: boolean;
+}
+
 export interface RepoInfo {
   id: string; // what the API takes: "cafe-ui" or "dev:my-app"
   name: string; // folder name

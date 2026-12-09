@@ -18,7 +18,7 @@ function lineAt(value: string, pos: number): Line {
 }
 
 /** Replace value[from, to) with text, keeping undo. */
-function replace(el: HTMLTextAreaElement, from: number, to: number, text: string) {
+export function replace(el: HTMLTextAreaElement, from: number, to: number, text: string) {
   el.focus();
   el.setSelectionRange(from, to);
   const ok = text ? document.execCommand("insertText", false, text) : from === to || document.execCommand("delete");

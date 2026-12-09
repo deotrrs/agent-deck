@@ -7,6 +7,7 @@ import { api } from "./api";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
 import { continueList, indentList } from "./listKeys";
 import RunPicks from "./RunPicks";
+import { useSlashMenu } from "./SlashMenu";
 import { modelLabel, useModels } from "./useModels";
 import {
   type Approval,
@@ -362,6 +363,7 @@ export function ReplyBox({
   const [err, setErr] = useState<string | null>(null);
   const attach = useImageAttach();
   const box = useRef<HTMLTextAreaElement>(null);
+  const slash = useSlashMenu(repo, reply, box);
 
   // Grow with the text, up to the CSS max-height, then scroll.
   useEffect(() => {
@@ -394,9 +396,11 @@ export function ReplyBox({
           </div>
         )}
         <div className="reply">
+          {slash.menu}
           <AttachStrip images={attach.images} onRemove={attach.remove} />
           <textarea
             ref={box}
+            {...slash.inputProps}
             rows={1}
             value={reply}
             autoFocus={autoFocus}
@@ -405,7 +409,7 @@ export function ReplyBox({
             placeholder={attach.dragging ? "Drop images to attach" : placeholder}
             onKeyDown={(e) => {
               // Enter sends; Shift+Enter is a new line (the next item inside a list). Leave keys alone while an IME is composing.
-              if (e.nativeEvent.isComposing) return;
+              if (e.nativeEvent.isComposing || slash.onKeyDown(e)) return;
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 send();

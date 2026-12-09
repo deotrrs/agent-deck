@@ -5,6 +5,7 @@ import Avatar from "./Avatar";
 import { AttachStrip, useImageAttach } from "./ImageAttach";
 import { continueList, indentList } from "./listKeys";
 import RunPicks from "./RunPicks";
+import { useSlashMenu } from "./SlashMenu";
 import { modelLabel, useModels } from "./useModels";
 import { api, timeAgo } from "./api";
 import { PERMISSION_MODES, type AgentDef, type Effort, type ModelChoice, type PermissionMode, type RepoSummary, type TaskSummary } from "@/lib/types";
@@ -151,6 +152,8 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
 
   const agents = summary.agents;
   const models = useModels(repo);
+  // Enter here is a new line, so it always picks; "@dev /skill" works too, since the mention is stripped.
+  const slash = useSlashMenu(repo, prompt, box, { down: true, afterMention: true, enterSends: false });
   const toolsLabel = (a: AgentDef) => (a.tools.length ? `${a.tools.length} tools` : "all tools");
 
   const submit = async () => {
@@ -331,6 +334,7 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
           <div className={`dropzone ${attach.dragging ? "over" : ""}`} {...attach.dropProps}>
             <textarea
               ref={box}
+              {...slash.inputProps}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onPaste={attach.onPaste}
@@ -338,11 +342,13 @@ export default function Overview({ repo, summary, tasks, working, draft, onStart
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+                else if (slash.onKeyDown(e)) return;
                 else if (e.key === "Enter" && !e.shiftKey && continueList(e.currentTarget)) e.preventDefault();
                 else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey && indentList(e.currentTarget, e.shiftKey)) e.preventDefault();
               }}
               rows={4}
             />
+            {slash.menu}
             <AttachStrip images={attach.images} onRemove={attach.remove} />
             {attach.dragging && <div className="drop-hint">Drop images to attach</div>}
             {attach.input}
