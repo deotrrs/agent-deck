@@ -23,6 +23,11 @@ There is no test suite yet. Verify API changes with `curl` against the dev serve
 
 - Next.js 16 App Router, React 19, TypeScript (strict)
 - Plain CSS in `app/globals.css`, with design tokens as CSS variables on `:root`. Do not add Tailwind or a UI library.
+- Every colour comes from those variables: no hex or rgba in rules (shades are `color-mix(in srgb, var(--accent) 12%,
+  transparent)`), so the themes work. Themes are `[data-theme="…"]` blocks of base values (Violet is the default, then
+  Ocean, Teal, Light), listed in `THEMES` in `lib/types.ts`; `components/ThemePicker.tsx` in the top bar sets `data-theme`
+  on `<html>` and saves it, and a script in `app/layout.tsx` applies it before the first paint. A new colour needs a
+  variable in every theme block. Avatars keep their own hues.
 - No database. Task history lives in `.data/history.json`, which is gitignored.
 - No runtime dependencies beyond `next`, `react` and `react-dom`. Ask before adding one.
 
@@ -37,7 +42,7 @@ components/                one component per tab, plus Console.tsx (one-off task
                            search, Clone a repo and New folder), SlashMenu.tsx (suggests skills and commands when a
                            reply or New task starts with `/`, in New task also after `@agent `), listKeys.ts (list typing in the reply and New task boxes: a new line
                            continues a `- `/`1. ` list, Tab/Shift+Tab nests it), MapView.tsx (Map tab: every project → agents →
-                           sessions) and Avatar.tsx
+                           sessions), ThemePicker.tsx (colour theme menu in the top bar) and Avatar.tsx
 lib/config.ts              PROJECT_ROOTS (from .env), repo ids, CLAUDE_BIN, resolveRepo(), handle()/json()
 lib/claudefs.ts            reads and writes agents, commands, skills and CLAUDE.md
 lib/git.ts                 status, numstat and per-file diff via execFile

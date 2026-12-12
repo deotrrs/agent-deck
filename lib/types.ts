@@ -295,3 +295,13 @@ export interface PlanUsage {
   critical: number;
   at: number; // when it was read
 }
+
+/** Colour themes: each id is a `[data-theme]` block of variables in app/globals.css. The first is the default. */
+export const THEMES = [
+  { id: "violet", name: "Violet" },
+  { id: "ocean", name: "Ocean" },
+  { id: "teal", name: "Teal" },
+  { id: "light", name: "Light" },
+] as const;
+export type ThemeId = (typeof THEMES)[number]["id"];
+export const THEME_KEY = "agent-deck:theme";

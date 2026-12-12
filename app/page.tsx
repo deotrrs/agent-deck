@@ -13,6 +13,7 @@ import ChatWindow from "@/components/ChatWindow";
 import RepoMenu from "@/components/RepoMenu";
 import MapView from "@/components/MapView";
 import PlanMeter from "@/components/PlanMeter";
+import ThemePicker from "@/components/ThemePicker";
 import { CHAT_REPO, type RepoInfo, type RepoSummary, type RootInfo, type TaskSummary } from "@/lib/types";
 
 type Tab = "overview" | "map" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
@@ -201,6 +202,7 @@ export default function Home() {
           ))}
         </nav>
         <PlanMeter running={running} />
+        <ThemePicker />
         <RepoMenu
           roots={roots}
           repos={repos}
