@@ -12,6 +12,7 @@ import Console from "@/components/Console";
 import ChatWindow from "@/components/ChatWindow";
 import RepoMenu from "@/components/RepoMenu";
 import TreeView from "@/components/TreeView";
+import PlanMeter from "@/components/PlanMeter";
 import { CHAT_REPO, type RepoInfo, type RepoSummary, type RootInfo, type TaskSummary } from "@/lib/types";
 
 type Tab = "overview" | "tree" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
@@ -199,6 +200,7 @@ export default function Home() {
             </button>
           ))}
         </nav>
+        <PlanMeter running={running} />
         <RepoMenu
           roots={roots}
           repos={repos}

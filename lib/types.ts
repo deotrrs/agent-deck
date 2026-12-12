@@ -279,3 +279,19 @@ export interface TaskDetail extends TaskSummary {
 /** Limits for images attached to a task or follow-up. */
 export const IMAGE_LIMITS = { maxCount: 8, maxBytes: 5 * 1024 * 1024 };
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** One plan limit window, as Claude Code's /usage shows it. */
+export interface UsageWindow {
+  label: string; // "Session", "Week", "Opus week"…
+  pct: number; // 0-100
+  resetsAt?: string; // ISO time
+}
+
+/** Your claude.ai plan's limits (GET /api/usage). null when they don't apply (API key, Bedrock…) or the CLI can't say. */
+export interface PlanUsage {
+  plan: string | null; // "pro", "max"…
+  windows: UsageWindow[];
+  warning: number; // the % where Claude Code starts warning
+  critical: number;
+  at: number; // when it was read
+}

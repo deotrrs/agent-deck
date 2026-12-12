@@ -478,6 +478,9 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
 .usage-bar { width: 54px; height: 6px; border-radius: 999px; background: rgba(167, 139, 250, 0.18); overflow: hidden; }
 .usage-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .usage-bar i.high { background: var(--warn); }
+.usage-bar i.crit { background: var(--bad); }
+/* Plan limits in the top bar. */
+.plan-meter { flex-direction: column; align-items: flex-start; gap: 4px; }
 
 /* Picker: a menu like Claude Code's in VS Code. */
 .picker { position: relative; }
@@ -647,6 +650,7 @@ textarea.big { min-height: 60vh; font-size: 13.5px; }
   .topbar { flex-wrap: wrap; padding: 14px 16px; }
   .tabs { order: 3; flex-basis: 100%; }
   .repo-picker { margin-left: auto; }
+  .plan-meter { margin-left: auto; }
   .content { padding: 8px 16px 48px; }
   .split, .two { grid-template-columns: 1fr; }
   .list { position: static; max-height: 300px; }

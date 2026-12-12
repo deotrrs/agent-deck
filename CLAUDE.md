@@ -46,6 +46,10 @@ lib/projects.ts            POST /api/repos: new folder (mkdir + git init) or git
                            git runs with `--`, no terminal prompt and a 10-minute timeout
 lib/tasks.ts               spawns claude, parses stream-json, task store and history
 lib/models.ts              asks the CLI for its model list (with versions), cached per repo
+lib/usage.ts               your plan's limits (5-hour session, week) from the CLI's `get_usage` control request (no
+                           message, no tokens; experimental in the CLI, so read defensively), cached a minute, served by
+                           GET /api/usage and shown by components/PlanMeter.tsx in the top bar. null (meter hidden) on
+                           an API key or a CLI that doesn't know the request
 lib/types.ts               types shared by the API and the UI
 ```
 
