@@ -11,11 +11,11 @@ import AnalyticsView from "@/components/AnalyticsView";
 import Console from "@/components/Console";
 import ChatWindow from "@/components/ChatWindow";
 import RepoMenu from "@/components/RepoMenu";
-import TreeView from "@/components/TreeView";
+import MapView from "@/components/MapView";
 import PlanMeter from "@/components/PlanMeter";
 import { CHAT_REPO, type RepoInfo, type RepoSummary, type RootInfo, type TaskSummary } from "@/lib/types";
 
-type Tab = "overview" | "tree" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
+type Tab = "overview" | "map" | "analytics" | "agents" | "commands" | "skills" | "instructions" | "changes";
 
 const LS_REPO = "agent-deck:repo";
 
@@ -164,7 +164,7 @@ export default function Home() {
     closeTask(id);
   };
 
-  // A chat belongs to the repo it was opened in: picking another repo closes it. The Tree page switches the repo
+  // A chat belongs to the repo it was opened in: picking another repo closes it. The Map page switches the repo
   // and opens a chat in the same click, so a chat for the new repo stays.
   useEffect(() => setChat((c) => (c && c.repo !== repo ? null : c)), [repo]);
   // Leave a tab that Just chat doesn't have.
@@ -175,7 +175,7 @@ export default function Home() {
   // Just chat has no project files: no agents to edit, no CLAUDE.md, no git changes.
   const allTabs: { id: Tab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
-    { id: "tree", label: "Tree" },
+    { id: "map", label: "Map" },
     { id: "analytics", label: "Analytics" },
     { id: "agents", label: "Agents", count: summary?.agents.length },
     { id: "commands", label: "Commands", count: summary?.commands.length },
@@ -183,7 +183,7 @@ export default function Home() {
     { id: "instructions", label: "Instructions" },
     { id: "changes", label: "Changes", count: summary?.changedCount },
   ];
-  const tabs = chatOnly ? allTabs.filter((t) => t.id === "overview" || t.id === "tree" || t.id === "analytics" || t.id === "commands" || t.id === "skills") : allTabs;
+  const tabs = chatOnly ? allTabs.filter((t) => t.id === "overview" || t.id === "map" || t.id === "analytics" || t.id === "commands" || t.id === "skills") : allTabs;
 
   return (
     <div className={`shell ${openTasks.length ? "with-console" : ""}`}>
@@ -231,9 +231,9 @@ export default function Home() {
             </p>
           </div>
         )}
-        {/* The Tree covers every repo, so it doesn't wait for the selected repo's summary. */}
-        {tab === "tree" && (
-          <TreeView
+        {/* The Map covers every repo, so it doesn't wait for the selected repo's summary. */}
+        {tab === "map" && (
+          <MapView
             tasks={tasks}
             currentRepo={repo}
             onOpenProject={(id) => {
@@ -251,7 +251,7 @@ export default function Home() {
             }}
           />
         )}
-        {repo && summary && tab !== "tree" && (
+        {repo && summary && tab !== "map" && (
           <>
             {tab === "overview" && (
               <Overview
@@ -302,7 +302,7 @@ export default function Home() {
             {tab === "analytics" && <AnalyticsView tasks={repoTasks} allTasks={tasks} repo={repo} onOpenTask={openTask} />}
           </>
         )}
-        {repo && !summary && !error && tab !== "tree" && <div className="loading">Loading {repo}…</div>}
+        {repo && !summary && !error && tab !== "map" && <div className="loading">Loading {repo}…</div>}
       </main>
 
       {openTasks.length > 0 && (

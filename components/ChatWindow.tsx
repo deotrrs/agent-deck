@@ -27,7 +27,7 @@ interface Props {
   tasks: TaskSummary[]; // this repo's tasks
   agent: string | null; // who you're talking to: an agent, or null for the main session
   taskId: string | null; // the open session, or null for a new chat
-  pastId?: string; // open on a Claude Code conversation from the repo's history (from the Tree page)
+  pastId?: string; // open on a Claude Code conversation from the repo's history (from the Map page)
   onSelect: (agent: string | null, taskId: string | null) => void;
   onStarted: (t: TaskSummary) => void;
   onRemoved: (id: string) => void;

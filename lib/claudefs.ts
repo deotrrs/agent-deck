@@ -64,7 +64,7 @@ async function readAgentsFrom(base: string, scope: Scope): Promise<AgentDef[]> {
   return out;
 }
 
-/** Only the repo's own agents (.claude/agents), for the Tree page. */
+/** Only the repo's own agents (.claude/agents), for the Map page. */
 export const readProjectAgents = (repoPath: string) => readAgentsFrom(repoPath, "project");
 /** Only your user-level agents (~/.claude/agents), which every repo can use. */
 export const readUserAgents = () => readAgentsFrom(USER_CLAUDE_DIR, "user");

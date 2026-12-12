@@ -1,6 +1,6 @@
 "use client";
 
-// Tree page: every project, grouped by its projects folder, with its agents and each agent's sessions under them.
+// Map page: every project, grouped by its projects folder, with its agents and each agent's sessions under them.
 // Agent Deck's own tasks come from the polled task list; Claude Code history is read when a project is expanded or
 // focused. Two views of the same data: a hub-and-spoke diagram (the default) and the indented list.
 
@@ -277,7 +277,7 @@ function LeafNode({
   );
 }
 
-export default function TreeView({ tasks, currentRepo, onOpenProject, onOpenAgent, onOpenTask, onOpenPast }: Props) {
+export default function MapView({ tasks, currentRepo, onOpenProject, onOpenAgent, onOpenTask, onOpenPast }: Props) {
   const [data, setData] = useState<{ roots: RootInfo[]; projects: TreeProject[]; userAgents: TreeAgent[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(() => readLS(LS_ALL) === "1");
